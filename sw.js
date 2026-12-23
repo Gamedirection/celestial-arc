@@ -1,4 +1,4 @@
-const cacheName = 'celestial-arc-v12';
+const cacheName = 'celestial-arc-v13';
 const appPath = new URL(self.registration.scope).pathname;
 const files = [
   './', './index.html', './styles.css', './app.js', './icons.js', './map.js',

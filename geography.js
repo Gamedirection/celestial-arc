@@ -182,8 +182,8 @@ export function streetNetwork(city) {
     for (const [nextCol, nextRow, major] of [[col + 1, row, row % 5 === 0], [col, row + 1, col % 5 === 0]]) {
       const neighbor = byCell.get(nextCol + ',' + nextRow);
       if (!neighbor) continue;
-      const midpoint = node.point.map((value, i) => (value + neighbor.point[i]) / 2);
-      if (!land(midpoint)) continue;
+      if ([.25, .5, .75].some(fraction => !land(node.point.map((value, axis) =>
+        value + (neighbor.point[axis] - value) * fraction)))) continue;
       const length = distance(node.point, neighbor.point);
       node.links.push([neighbor, length]);
       neighbor.links.push([node, length]);
@@ -205,56 +205,97 @@ export function streetNetwork(city) {
       const length = distance(a.point, b.point);
       a.links.push([b, length]);
       b.links.push([a, length]);
+      streets.push({ a: a.point, b: b.point, major: true });
     }
   }
-  const origin = byCell.get('0,0') || nearest([0, 0]);
-  const reachable = new Set([origin]);
-  const queue = [origin];
-  for (let i = 0; i < queue.length; i++) {
-    for (const [node] of queue[i].links) {
-      if (reachable.has(node)) continue;
-      reachable.add(node);
-      queue.push(node);
+  return { streets, nodes };
+}
+
+function distanceAlong(point, start, end, length) {
+  const east = end[0] - start[0], north = end[1] - start[1];
+  return Math.max(0, Math.min(length, ((point[0] - start[0]) * east + (point[1] - start[1]) * north) / length));
+}
+
+function edgePoint(start, end, fraction) {
+  return start.map((value, axis) => value + (end[axis] - value) * fraction);
+}
+
+const lastRoadSearch = new WeakMap();
+
+function searchFromStreet(origin, network) {
+  const cached = lastRoadSearch.get(network);
+  if (cached && distance(cached.origin, origin) === 0) return cached.result;
+  let anchor = null;
+  let connector = .28;
+  let ends;
+  for (const node of network.nodes) {
+    for (const [neighbor, length] of node.links) {
+      if (neighbor.index <= node.index || !length) continue;
+      const along = distanceAlong(origin, node.point, neighbor.point, length);
+      const point = edgePoint(node.point, neighbor.point, along / length);
+      const separation = distance(origin, point);
+      if (separation >= connector) continue;
+      anchor = point;
+      connector = separation;
+      ends = [[node, along], [neighbor, length - along]];
     }
   }
-  return { streets, reachable: queue, nodeCount: nodes.length };
-}
-
-function closestNode(point, network, limit = .72) {
-  let target = null;
-  let closest = limit;
-  for (const node of network.reachable) {
-    const separation = distance(point, node.point);
-    if (separation >= closest) continue;
-    target = node;
-    closest = separation;
+  if (!anchor) {
+    lastRoadSearch.set(network, { origin, result: null });
+    return null;
   }
-  return target;
-}
 
-function shortestPath(start, end, nodeCount) {
-  const costs = new Float64Array(nodeCount).fill(Infinity);
-  costs[start.index] = 0;
-  const previous = new Array(nodeCount);
-  const frontier = [{ node: start, cost: 0, estimate: distance(start.point, end.point) }];
+  const costs = new Float64Array(network.nodes.length).fill(Infinity);
+  const previous = new Array(network.nodes.length);
+  const frontier = ends.map(([node, length]) => {
+    const cost = connector + length;
+    costs[node.index] = cost;
+    return { node, cost };
+  });
   while (frontier.length) {
-    frontier.sort((a, b) => b.estimate - a.estimate);
+    frontier.sort((a, b) => b.cost - a.cost);
     const { node, cost } = frontier.pop();
     if (cost !== costs[node.index]) continue;
-    if (node === end) {
-      const path = [end];
-      while (path.at(-1) !== start) path.push(previous[path.at(-1).index]);
-      return path.reverse().map(entry => entry.point);
-    }
     for (const [neighbor, length] of node.links) {
       const nextCost = cost + length;
       if (nextCost >= costs[neighbor.index]) continue;
       costs[neighbor.index] = nextCost;
       previous[neighbor.index] = node;
-      frontier.push({ node: neighbor, cost: nextCost, estimate: nextCost + distance(neighbor.point, end.point) });
+      frontier.push({ node: neighbor, cost: nextCost });
     }
   }
-  return [];
+  const result = { anchor, connector, ends, costs, previous };
+  lastRoadSearch.set(network, { origin, result });
+  return result;
+}
+
+function roadPoints(origin, destination, budget, network) {
+  const search = searchFromStreet(origin, network);
+  if (!search || search.connector >= budget) return null;
+  const { anchor, connector, ends, costs, previous } = search;
+  let best = null;
+  const consider = (start, end, length, cost, via) => {
+    if (length <= 0 || cost >= budget) return;
+    const along = Math.min(budget - cost, distanceAlong(destination, start, end, length));
+    const traveled = cost + along;
+    if (traveled <= connector + 1e-9) return;
+    const point = edgePoint(start, end, along / length);
+    const gap = distance(point, destination);
+    if (!best || gap < best.gap - 1e-9 || (Math.abs(gap - best.gap) <= 1e-9 && traveled < best.traveled)) {
+      best = { gap, traveled, point, via };
+    }
+  };
+  for (const [end, length] of ends) consider(anchor, end.point, length, connector, null);
+  for (const node of network.nodes) {
+    const cost = costs[node.index];
+    if (cost >= budget) continue;
+    for (const [neighbor, length] of node.links) consider(node.point, neighbor.point, length, cost, node);
+  }
+  if (!best) return null;
+  const waypoints = [];
+  for (let node = best.via; node; node = previous[node.index]) waypoints.push(node.point);
+  const raw = [origin, anchor, ...waypoints.reverse(), best.point];
+  return raw.filter((point, index) => !index || distance(point, raw[index - 1]) > 1e-9);
 }
 
 const earthRadius = 6371.0088;
@@ -289,15 +330,8 @@ export function geographicOffset(location, lat, lon) {
 export function walkingPath(origin, heading, kilometers, network = null) {
   const radians = heading * radiansPerDegree;
   const destination = [origin[0] + kilometers * Math.sin(radians), origin[1] + kilometers * Math.cos(radians)];
-  let points = [origin, destination];
-  if (network) {
-    const start = closestNode(origin, network, .18);
-    const end = closestNode(destination, network);
-    if (!start || !end || start === end) return null;
-    points = shortestPath(start, end, network.nodeCount);
-    if (points.length === 0) return null;
-    if (distance(origin, points[0]) > 1e-9) points.unshift(origin);
-  }
+  const points = network ? roadPoints(origin, destination, kilometers, network) : [origin, destination];
+  if (!points) return null;
   const lengths = [];
   let length = 0;
   for (let i = 1; i < points.length; i++) {

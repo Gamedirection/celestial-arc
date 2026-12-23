@@ -102,16 +102,24 @@ export const constellations = [
   { name: 'Cygnus', stars: [[310.358,45.280],[305.557,40.257],[292.680,27.960],[296.244,45.131],[311.553,33.970]], edges:[[0,1],[1,2],[1,3],[1,4]] },
 ];
 
-export function localDay(date, zone) {
-  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function localCalendar(zone) {
   const calendar = new Intl.DateTimeFormat('en-US', {
     timeZone: zone, calendar: 'iso8601', numberingSystem: 'latn',
     year: 'numeric', month: '2-digit', day: '2-digit',
   });
-  const dateAt = instant => {
+  return instant => {
     const parts = Object.fromEntries(calendar.formatToParts(instant).map(part => [part.type, part.value]));
     return [parts.year, parts.month, parts.day].join('-');
   };
+}
+
+export function localDate(instant, zone) {
+  return localCalendar(zone)(instant);
+}
+
+export function localDay(date, zone) {
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const dateAt = localCalendar(zone);
   const utcMidnight = Date.parse(date + 'T00:00:00Z');
   const startOfDate = utc => {
     const target = new Date(utc).toISOString().slice(0, 10);

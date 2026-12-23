@@ -1,5 +1,5 @@
 import './icons.js';
-import { position, fixedStar, localDay, civilDaylight, moonVisibility, planets, polaris, constellations } from './astronomy.js';
+import { position, fixedStar, localDay, localDate, civilDaylight, moonVisibility, planets, polaris, constellations } from './astronomy.js';
 import {
   cities, majorCities, nearbyCityMap, streetNetwork, nearbyPoints, walkingPath, trackingPath, pointAlongWalk,
   kilometersPerMile, destinationAt, geographicOffset,
@@ -62,7 +62,9 @@ let origin = [0, 0];
 let target = 'Sun';
 let route = 'direct';
 let day, skyDay, samples, minute, departureInstant, current, mapResult;
-let lastDate = dateInput.value;
+let lastDate = localDate(Date.now(), observation.zone);
+let dateWasSelected = false;
+dateInput.value = lastDate;
 let speed = 3;
 let duration = 60;
 let range = speed * kilometersPerMile;
@@ -242,30 +244,23 @@ function updateTime(value, fit = false) {
   const heading = current.azimuth;
   const unavailableWindow = windowInput.value !== 'duration' && !eventWindow;
   const follow = bearingInput.value === 'follow';
-  let fallback = false;
   if (unavailableWindow) trip = null;
   else if (follow) {
     trip = trackingPath(origin, observation, speed * kilometersPerMile, departureInstant, tripDurationMs,
       (instant, location) => position(target, new Date(instant), location).azimuth);
   } else {
     trip = walkingPath(origin, heading, range, route === 'roads' ? network : null);
-    if (!trip && route === 'roads' && eventWindow) {
-      route = 'direct';
-      document.querySelector('[data-route="roads"]').setAttribute('aria-pressed', false);
-      document.querySelector('[data-route="direct"]').setAttribute('aria-pressed', true);
-      trip = walkingPath(origin, heading, range);
-      fallback = true;
-    }
   }
   walkButton.disabled = !trip;
   byId('walk-reset').disabled = !trip;
   const endpoint = trip?.destination ?? destinationAt(observation, heading, range);
   const summary = byId('trip-summary');
   summary.textContent = trip
-    ? formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) +
-      (follow ? ' at departure' : '') + (fallback ? ' · Direct selected; outside bundled streets' : '')
+    ? (route === 'roads' && range - trip.length > .16
+      ? formatMiles(trip.length) + ' of ' + formatMiles(range) + ' · Nearest reachable street'
+      : formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) + (follow ? ' at departure' : ''))
     : unavailableWindow ? (windowInput.value === 'moonlight' ? 'Moonrise-to-moonset' : 'Dawn-to-dusk') + ' is unavailable on this date. Choose a duration.'
-      : formatMiles(range) + ' requested · Choose Direct to continue';
+      : 'No reachable street from this starting point. Choose a nearby street or use Direct.';
   summary.title = trip && route === 'direct'
     ? 'Destination: ' + formatCoordinate(endpoint.lat, 'N', 'S') + ', ' + formatCoordinate(endpoint.lon, 'E', 'W')
     : '';
@@ -403,6 +398,7 @@ function resetMap() {
 
 function activateLocation(location, mapDetails) {
   observation = location;
+  if (!dateWasSelected) dateInput.value = localDate(Date.now(), observation.zone);
   detailMap = null;
   const mapCity = mapDetails?.city ?? null;
   if (mapCity !== city) network = mapCity ? streetNetwork(mapCity) : null;
@@ -451,7 +447,10 @@ customForm.addEventListener('submit', event => {
 customForm.addEventListener('input', () => {
   locationStatus.textContent = 'Apply coordinates to update the map.';
 });
-dateInput.addEventListener('change', rebuild);
+dateInput.addEventListener('change', () => {
+  if (dateInput.validity.valid) dateWasSelected = true;
+  rebuild();
+});
 windowInput.addEventListener('change', () => {
   if (windowInput.value === 'duration') timeInput.value = manualDeparture;
   else {
@@ -493,6 +492,7 @@ scrubber.addEventListener('input', () => {
   if (skyDay.start !== day.start) {
     day = skyDay;
     lastDate = day.dateAt(day.start);
+    dateWasSelected = true;
     dateInput.value = lastDate;
   }
   updateTime(Number(scrubber.value));
