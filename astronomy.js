@@ -130,9 +130,8 @@ export function localDay(date, zone) {
   return { start, end, clock, dateAt, minutes: Math.ceil((end - start) / 60000) };
 }
 
-export function civilDaylight(day, location) {
-  // Civil dawn and dusk are the rising and falling crossings of −6°.
-  const altitude = instant => position('Sun', new Date(instant), location).altitude + 6;
+function riseSetWindow(day, location, body, horizon, maxDuration) {
+  const altitude = instant => position(body, new Date(instant), location).altitude - horizon;
   function crossing(start, end, rising) {
     let left = start;
     for (let right = Math.min(left + 120000, end); left < end; right = Math.min(left + 120000, end)) {
@@ -149,7 +148,18 @@ export function civilDaylight(day, location) {
     return null;
   }
 
-  const dawn = crossing(day.start - 1, day.end - 1, true);
-  const dusk = dawn === null ? null : crossing(dawn, dawn + 86400000, false);
-  return dusk === null ? null : { dawn, dusk };
+  const start = crossing(day.start - 1, day.end - 1, true);
+  const end = start === null ? null : crossing(start, start + maxDuration, false);
+  return end === null ? null : { start, end };
+}
+
+export function civilDaylight(day, location) {
+  const window = riseSetWindow(day, location, 'Sun', -6, 86400000);
+  return window && { dawn: window.start, dusk: window.end };
+}
+
+export function moonVisibility(day, location) {
+  // The topocentric altitude already includes parallax. Approximate the
+  // visible upper limb with 34 arcminutes of refraction and a 16-arcminute radius.
+  return riseSetWindow(day, location, 'Moon', -50 / 60, 26 * 3600000);
 }

@@ -21,6 +21,26 @@ export function projectSky({ azimuth, altitude }, range = 3.7) {
   return [radius * Math.sin(bearing), radius * Math.cos(bearing)];
 }
 
+const baseScale = (width, height, range) => Math.min(width / 9.25, height / 8.9) * 3.7 / Math.max(3.7, range);
+
+export function fitMapCamera(width, height, range, points) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of points) {
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  const padding = Math.min(48, width * .16, height * .16);
+  const fitScale = Math.min((width - 2 * padding) / Math.max(1, maxX - minX),
+    (height - 2 * padding) / Math.max(1, maxY - minY));
+  return {
+    x: (minX + maxX) / 2,
+    y: (minY + maxY) / 2,
+    zoom: Math.max(.55, Math.min(4.5, fitScale / baseScale(width, height, range))),
+  };
+}
+
 function circle(ctx, x, y, radius, fill, stroke, lineWidth = 1) {
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -65,8 +85,8 @@ function drawWalker(ctx, x, y, stride, facing) {
 
 export function renderMap(canvas, model, camera) {
   const { ctx, width, height } = canvasContext(canvas);
-  const { city, worldLand, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets } = model;
-  const scale = Math.min(width / 9.25, height / 8.9) * camera.zoom * 3.7 / Math.max(3.7, range);
+  const { city, worldLand, worldLakes, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets } = model;
+  const scale = baseScale(width, height, range) * camera.zoom;
   const screen = ([x, y]) => [width / 2 + (x - camera.x) * scale, height / 2 - (y - camera.y) * scale];
   const path = (points, close = false) => {
     if (!points.length) return;
@@ -90,12 +110,13 @@ export function renderMap(canvas, model, camera) {
   water.addColorStop(1, '#19192e');
   ctx.fillStyle = water;
   ctx.fillRect(0, 0, width, height);
-  if (!city && worldLand) {
+  for (const [regions, fill] of [[worldLand, '#222135'], [worldLakes, water]]) {
+    if (!regions?.length) continue;
     ctx.beginPath();
-    for (const polygon of worldLand) {
+    for (const polygon of regions) {
       for (const ring of polygon) path(ring.map(([x, y]) => [x + origin[0], y + origin[1]]), true);
     }
-    ctx.fillStyle = '#25263b';
+    ctx.fillStyle = fill;
     ctx.fill('evenodd');
     ctx.lineWidth = 1.2;
     ctx.strokeStyle = '#484560';
@@ -137,7 +158,7 @@ export function renderMap(canvas, model, camera) {
   for (let y = Math.ceil(lowY / step) * step; y < highY; y += step) grid.push([[lowX,y],[highX,y]]);
   lines(grid, '#b4a4d40d', .75);
 
-  for (const major of [false, true]) {
+  for (const major of scale >= 12 ? [false, true] : scale >= 5 ? [true] : []) {
     const streets = network?.streets?.filter(street => street.major === major &&
       street.a[0] > lowX - 1 && street.a[0] < highX + 1 && street.a[1] > lowY - 1 && street.a[1] < highY + 1);
     lines(streets?.map(street => [street.a, street.b]) ?? [], major ? '#4b435c' : '#38334c', major ? 1.05 : .65);
@@ -155,8 +176,8 @@ export function renderMap(canvas, model, camera) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const [x, y, label, major] of city ? [...city.labels, ...city.water] : []) {
-    if (camera.zoom < .76 && !major && !label.includes('BAY')) continue;
     const isWater = city.water.some(entry => entry[2] === label);
+    if (scale < 14 && !major && !isWater) continue;
     ctx.font = isWater ? 'italic 600 11px "DM Sans", sans-serif' : (major ? '750 12px' : '650 8px') + ' "DM Sans", sans-serif';
     ctx.letterSpacing = isWater || major ? '2px' : '1px';
     ctx.lineWidth = 3;

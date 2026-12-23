@@ -1,10 +1,10 @@
 import './icons.js';
-import { position, fixedStar, localDay, civilDaylight, planets, polaris, constellations } from './astronomy.js';
+import { position, fixedStar, localDay, civilDaylight, moonVisibility, planets, polaris, constellations } from './astronomy.js';
 import {
   cities, majorCities, nearbyCityMap, streetNetwork, nearbyPoints, walkingPath, trackingPath, pointAlongWalk,
   kilometersPerMile, destinationAt, geographicOffset,
 } from './geography.js';
-import { projectSky, renderMap, renderChart } from './map.js';
+import { fitMapCamera, projectSky, renderMap, renderChart } from './map.js';
 import { loadWorld, localLand, renderWorld, worldPoint } from './world.js';
 import { downloadPlaceMap, loadPlaceMap, placeMapArea, savedPlaceMap } from './place-map.js';
 
@@ -57,7 +57,6 @@ let observation = cities.sf;
 let city = cities.sf;
 let network = streetNetwork(city);
 let origin = [0, 0];
-let viewCenter = city.center;
 let target = 'Sun';
 let route = 'direct';
 let day, skyDay, samples, minute, departureInstant, current, mapResult;
@@ -65,7 +64,7 @@ let lastDate = dateInput.value;
 let speed = 3;
 let duration = 60;
 let range = speed * kilometersPerMile;
-let daylight = null;
+let eventWindow = null;
 let tripDurationMs = duration * 60000;
 let manualDeparture = timeInput.value;
 let trip = null;
@@ -73,6 +72,7 @@ let nearby = [];
 let selected = null;
 let world = null;
 let worldLand = null;
+let worldLakes = null;
 let worldUnavailable = false;
 let worldCursor;
 let cachedWorldArea;
@@ -94,9 +94,8 @@ const formatCoordinate = (value, positive, negative) => Math.abs(value).toFixed(
 const formatMiles = kilometers => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(kilometers / kilometersPerMile) + ' mi';
 
 function redrawMap() {
-  const useCityMap = city && range <= 13;
   mapResult = renderMap(map, {
-    city: useCityMap ? city : null, worldLand, origin, network: useCityMap ? network : null,
+    city, worldLand, worldLakes, origin, network,
     samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range,
     skyRange: Math.max(minimumSkyRange, range),
     detailStreets: detailMap?.streets,
@@ -226,36 +225,46 @@ function renderSky() {
   renderChart(chart, samples, current, (skyDay.end - skyDay.start) / 60000);
 }
 
-function updateTime(value) {
+function updateTime(value, fit = false) {
   if (tripPlaying || dayPlaying) setPlayback(false, false);
   walker = null;
   byId('trip-progress').textContent = '';
-  minute = daylight ? (daylight.dawn - day.start) / 60000 : Math.max(0, Math.min(day.minutes - 1, value));
-  departureInstant = daylight?.dawn ?? minutesToDate(minute).getTime();
+  minute = eventWindow ? (eventWindow.start - day.start) / 60000 : Math.max(0, Math.min(day.minutes - 1, value));
+  departureInstant = eventWindow?.start ?? minutesToDate(minute).getTime();
   updateSky(departureInstant);
   const heading = current.azimuth;
-  const noDaylight = windowInput.value === 'daylight' && !daylight;
+  const unavailableWindow = windowInput.value !== 'duration' && !eventWindow;
   const follow = bearingInput.value === 'follow';
-  if (noDaylight) trip = null;
+  let fallback = false;
+  if (unavailableWindow) trip = null;
   else if (follow) {
     trip = trackingPath(origin, observation, speed * kilometersPerMile, departureInstant, tripDurationMs,
       (instant, location) => position(target, new Date(instant), location).azimuth);
   } else {
     trip = walkingPath(origin, heading, range, route === 'roads' ? network : null);
+    if (!trip && route === 'roads' && eventWindow) {
+      route = 'direct';
+      document.querySelector('[data-route="roads"]').setAttribute('aria-pressed', false);
+      document.querySelector('[data-route="direct"]').setAttribute('aria-pressed', true);
+      trip = walkingPath(origin, heading, range);
+      fallback = true;
+    }
   }
   walkButton.disabled = !trip;
   byId('walk-reset').disabled = !trip;
   const endpoint = trip?.destination ?? destinationAt(observation, heading, range);
   const summary = byId('trip-summary');
   summary.textContent = trip
-    ? formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) + (follow ? ' at departure' : '')
-    : noDaylight ? 'A dawn-to-dusk window is unavailable on this date.'
+    ? formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) +
+      (follow ? ' at departure' : '') + (fallback ? ' · Direct selected; outside bundled streets' : '')
+    : unavailableWindow ? (windowInput.value === 'moonlight' ? 'Moonrise-to-moonset' : 'Dawn-to-dusk') + ' is unavailable on this date. Choose a duration.'
       : formatMiles(range) + ' requested · Choose Direct to continue';
   summary.title = trip && route === 'direct'
     ? 'Destination: ' + formatCoordinate(endpoint.lat, 'N', 'S') + ', ' + formatCoordinate(endpoint.lon, 'E', 'W')
     : '';
-  timeInput.value = noDaylight ? '' : readClock(minute);
+  timeInput.value = unavailableWindow ? '' : readClock(minute);
   updateLandmarks();
+  if (fit) fitPlan();
   renderSky();
 }
 
@@ -285,7 +294,7 @@ function advancePlayback(now) {
     lastFrame = now;
     const instant = current.date.getTime();
     const dayEnd = skyDay.end - 1;
-    let elapsed = delta * multiplier * (dayPlaying ? 3600 : 60);
+    let elapsed = delta * multiplier * (dayPlaying || eventWindow ? 3600 : 60);
     if (dayPlaying) elapsed = Math.min(elapsed, dayEnd - instant);
     let tripFinished = false;
     if (tripPlaying) {
@@ -343,31 +352,45 @@ function rebuild() {
     dateInput.value = lastDate;
     day = localDay(lastDate, observation.zone);
   }
-  const useDaylight = windowInput.value === 'daylight';
-  daylight = useDaylight ? civilDaylight(day, observation) : null;
-  tripDurationMs = daylight ? daylight.dusk - daylight.dawn : duration * 60000;
+  const useEvents = windowInput.value !== 'duration';
+  const solar = windowInput.value === 'daylight';
+  const daylight = solar ? civilDaylight(day, observation) : null;
+  eventWindow = solar ? daylight && { start: daylight.dawn, end: daylight.dusk }
+    : useEvents ? moonVisibility(day, observation) : null;
+  tripDurationMs = eventWindow ? eventWindow.end - eventWindow.start : duration * 60000;
   range = speed * tripDurationMs / 3600000 * kilometersPerMile;
   refreshWorldLand();
-  byId('trip-duration-field').hidden = useDaylight;
-  timeInput.disabled = useDaylight;
-  durationInput.disabled = useDaylight;
+  byId('trip-duration-field').hidden = useEvents;
+  timeInput.disabled = useEvents;
+  durationInput.disabled = useEvents;
+  walkButton.title = eventWindow
+    ? 'At 1×, one second plays one hour of this trip window.'
+    : 'At 1×, one second plays one minute of the trip alone.';
   const windowSummary = byId('trip-window-summary');
-  windowSummary.hidden = !daylight;
-  windowSummary.textContent = daylight
-    ? 'Dawn ' + day.clock.format(daylight.dawn) + ' · Dusk ' + day.clock.format(daylight.dusk) +
-      (day.dateAt(daylight.dawn) === day.dateAt(daylight.dusk) ? '' : ' (next day)')
+  windowSummary.hidden = !eventWindow;
+  windowSummary.textContent = eventWindow
+    ? (solar ? 'Dawn ' : 'Moonrise ') + day.clock.format(eventWindow.start) +
+      (solar ? ' · Dusk ' : ' · Moonset ') + day.clock.format(eventWindow.end) +
+      (day.dateAt(eventWindow.start) === day.dateAt(eventWindow.end) ? '' : ' (next day)')
     : '';
   loadSkyDay(day);
   byId('arc-label').textContent = target + ' arc';
   byId('coordinates').textContent = formatCoordinate(observation.lat, 'N', 'S') + '  ·  ' + formatCoordinate(observation.lon, 'E', 'W');
   byId('timezone').textContent = observation.zone.replaceAll('_', ' ') + ' · Local time';
-  updateTime(inputMinute());
+  updateTime(inputMinute(), true);
+}
+
+function fitPlan() {
+  const { width, height } = map.getBoundingClientRect();
+  if (width > 0 && height > 0) {
+    const points = [origin, ...samples.map(sample => sample.point), ...(trip?.points ?? [])];
+    Object.assign(camera, fitMapCamera(width, height, range, points));
+  }
+  selected = null;
 }
 
 function resetMap() {
-  [camera.x, camera.y] = viewCenter;
-  camera.zoom = 1;
-  selected = null;
+  fitPlan();
   if (mapResult) redrawMap();
 }
 
@@ -379,9 +402,6 @@ function activateLocation(location, mapDetails) {
   city = mapCity;
   byId('download-cleveland-map').hidden = city !== cities.cleveland;
   origin = mapDetails?.origin ?? [0, 0];
-  viewCenter = mapDetails?.center ?? origin;
-  [camera.x, camera.y] = viewCenter;
-  camera.zoom = 1;
   const roadButton = document.querySelector('[data-route="roads"]');
   roadButton.disabled = !city;
   byId('landmarks').disabled = !city;
@@ -413,7 +433,7 @@ cityInput.addEventListener('change', () => {
     return;
   }
   const preset = cities[key];
-  activateLocation(preset ?? majorCities[key], preset ? { city: preset, center: preset.center } : null);
+  activateLocation(preset ?? majorCities[key], preset ? { city: preset } : null);
 });
 
 customForm.addEventListener('submit', event => {
@@ -426,8 +446,14 @@ customForm.addEventListener('input', () => {
 });
 dateInput.addEventListener('change', rebuild);
 windowInput.addEventListener('change', () => {
-  if (windowInput.value === 'daylight') manualDeparture = timeInput.value;
-  else timeInput.value = manualDeparture;
+  if (windowInput.value === 'duration') timeInput.value = manualDeparture;
+  else {
+    if (!timeInput.disabled) manualDeparture = timeInput.value;
+    target = windowInput.value === 'moonlight' ? 'Moon' : 'Sun';
+    for (const button of document.querySelectorAll('[data-body]')) {
+      button.setAttribute('aria-pressed', button.dataset.body === target);
+    }
+  }
   rebuild();
 });
 bearingInput.addEventListener('change', () => {
@@ -441,7 +467,6 @@ bearingInput.addEventListener('change', () => {
 for (const input of [speedInput, durationInput]) {
   input.addEventListener('change', () => {
     if (!input.reportValidity()) return;
-    resetMap();
     rebuild();
   });
 }
@@ -450,7 +475,7 @@ timeInput.addEventListener('focus', () => {
 });
 timeInput.addEventListener('change', () => updateTime(inputMinute()));
 scrubber.addEventListener('input', () => {
-  if (windowInput.value === 'daylight') {
+  if (windowInput.value !== 'duration') {
     if (tripPlaying || dayPlaying) setPlayback(false, false);
     walker = null;
     byId('trip-progress').textContent = '';
@@ -508,14 +533,15 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function refreshWorldLand() {
-  const useCityMap = city && range <= 13;
-  if (!useCityMap && world && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
-    worldLand = localLand(world, observation, Math.min(10000, Math.max(100, range * 4)));
+  if (world && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
+    const extent = Math.min(10000, Math.max(100, range * 4));
+    worldLand = localLand(world.land, observation, extent);
+    worldLakes = localLand(world.lakes, observation, extent);
     cachedWorldArea = observation;
     cachedWorldRange = range;
   }
-  byId('map-note').textContent = useCityMap
-    ? 'Ground projection · Schematic map'
+  byId('map-note').textContent = city
+    ? world ? 'Schematic streets · Natural Earth regional map' : 'Ground projection · Schematic map'
     : world ? 'Natural Earth · 1:50 million · Regional detail'
       : worldUnavailable ? 'Coordinate grid · World map unavailable' : 'Loading regional map…';
 }
@@ -581,7 +607,7 @@ downloadMapButton.addEventListener('click', () => {
 
 function drawWorldPicker() {
   if (!worldDialog.open) return;
-  renderWorld(worldCanvas, world ?? [], worldPlaces, worldCursor);
+  renderWorld(worldCanvas, world?.land ?? [], worldPlaces, worldCursor, world?.lakes);
   byId('world-point').textContent = [
     formatCoordinate(worldCursor.lat, 'N', 'S'),
     formatCoordinate(worldCursor.lon, 'E', 'W'),
@@ -720,7 +746,7 @@ new ResizeObserver(drawWorldPicker).observe(worldCanvas);
 loadWorld().then(data => {
   world = data;
   refreshWorldLand();
-  if (!city || range > 13) redrawMap();
+  redrawMap();
   drawWorldPicker();
 }).catch(error => {
   worldUnavailable = true;

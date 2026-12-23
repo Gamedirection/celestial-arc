@@ -86,7 +86,7 @@
           </div>
           <div class="field trip-window">
             <label for="trip-window">Trip window</label>
-            <div class="input-wrap"><select id="trip-window"><option value="duration">Set a duration</option><option value="daylight">Dawn to dusk</option></select><span class="chevron" data-icon="chevron-down"></span></div>
+            <div class="input-wrap"><select id="trip-window"><option value="duration">Set a duration</option><option value="daylight">Dawn to dusk</option><option value="moonlight">Moonrise to moonset</option></select><span class="chevron" data-icon="chevron-down"></span></div>
           </div>
           <div class="trip-fields coordinate-fields">
             <div class="field"><label for="travel-speed">Speed (mph)</label><div class="input-wrap"><input id="travel-speed" inputmode="decimal" type="number" min="0.1" max="150" step="any" value="3" required></div></div>
@@ -109,7 +109,7 @@
           <div class="map-controls">
             <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in" data-icon="plus"></button>
             <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out" data-icon="minus"></button>
-            <button type="button" id="recenter" title="Recenter map" aria-label="Recenter map" data-icon="locate"></button>
+            <button type="button" id="recenter" title="Fit trip and sky arc" aria-label="Fit trip and sky arc" data-icon="locate"></button>
           </div>
           <div class="legend"><span><i class="arc-key"></i> <span id="arc-label">Sun arc</span></span><span><i class="walk-key"></i> Traveled</span><span><i class="observer-key"></i> Start</span><span id="landmark-key"><i class="landmark-key"></i> Landmark</span></div>
           <div class="scale"><span id="scale-label">1 km</span><i id="scale-line"></i></div>

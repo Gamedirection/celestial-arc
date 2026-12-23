@@ -2,9 +2,16 @@ import { canvasContext } from './map.js';
 import { geographicOffset } from './geography.js';
 
 export async function loadWorld() {
-  const response = await fetch(new URL('./assets/world-land.json', import.meta.url));
-  if (!response.ok) throw new Error('World map data unavailable');
-  return response.json();
+  const loadLayer = async path => {
+    const response = await fetch(new URL(path, import.meta.url));
+    if (!response.ok) throw new Error('World map data unavailable');
+    return response.json();
+  };
+  const [land, lakes] = await Promise.all([
+    loadLayer('./assets/world-land.json'),
+    loadLayer('./assets/world-lakes.json'),
+  ]);
+  return { land, lakes };
 }
 
 export function worldPoint(x, y, width, height) {
@@ -63,26 +70,28 @@ export function localLand(world, location, extent = 100) {
   return regions;
 }
 
-export function renderWorld(canvas, world, places, cursor) {
+export function renderWorld(canvas, world, places, cursor, lakes = []) {
   const { ctx, width, height } = canvasContext(canvas);
   const pixel = (lat, lon) => [(lon + 180) * width / 360, (90 - lat) * height / 180];
   ctx.fillStyle = '#151a2d';
   ctx.fillRect(0, 0, width, height);
 
-  ctx.beginPath();
-  for (const polygon of world) {
-    for (const ring of polygon) {
-      for (const [i, [lon, lat]] of ring.entries()) {
-        ctx[i ? 'lineTo' : 'moveTo'](...pixel(lat, lon));
+  for (const [layer, fill] of [[world, '#2b3046'], [lakes, '#151a2d']]) {
+    ctx.beginPath();
+    for (const polygon of layer) {
+      for (const ring of polygon) {
+        for (const [i, [lon, lat]] of ring.entries()) {
+          ctx[i ? 'lineTo' : 'moveTo'](...pixel(lat, lon));
+        }
+        ctx.closePath();
       }
-      ctx.closePath();
     }
+    ctx.fillStyle = fill;
+    ctx.fill('evenodd');
+    ctx.strokeStyle = '#565373';
+    ctx.lineWidth = .55;
+    ctx.stroke();
   }
-  ctx.fillStyle = '#2b3046';
-  ctx.fill('evenodd');
-  ctx.strokeStyle = '#565373';
-  ctx.lineWidth = .55;
-  ctx.stroke();
 
   ctx.beginPath();
   for (let lon = -150; lon <= 150; lon += 30) {
