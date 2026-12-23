@@ -55,7 +55,7 @@ let origin = [0, 0];
 let viewCenter = city.center;
 let target = 'Sun';
 let route = 'direct';
-let day, samples, minute, current, mapResult;
+let day, skyDay, samples, minute, departureInstant, current, mapResult;
 let lastDate = dateInput.value;
 let speed = 3;
 let duration = 60;
@@ -99,7 +99,7 @@ function redrawMap() {
 }
 
 function skyLayers() {
-  const date = minutesToDate(minute);
+  const date = current.date;
   const overlays = [];
   if (byId('planets').checked) {
     const sun = position('Sun', date, observation);
@@ -170,12 +170,49 @@ function updateLandmarks() {
   }
 }
 
-function directPosition(when) {
-  const index = Math.floor(when / sampleInterval);
+function skyPoint(when) {
+  const index = Math.min(samples.length - 2, Math.floor(when / sampleInterval));
   const start = samples[index];
   const end = samples[index + 1];
   const fraction = (when - start.minute) / (end.minute - start.minute);
   return start.point.map((value, axis) => value + (end.point[axis] - value) * fraction);
+}
+
+function loadSkyDay(local) {
+  skyDay = local;
+  const length = (local.end - local.start) / 60000;
+  const intervals = Math.ceil(length / sampleInterval);
+  samples = Array.from({ length: intervals + 1 }, (_, index) => {
+    const minute = Math.min(index * sampleInterval, length);
+    const sky = position(target, new Date(local.start + minute * 60000), observation);
+    return { ...sky, minute, point: groundPoint(sky) };
+  });
+  samples.clock = value => value === length ? '24:00' : local.clock.format(local.start + value * 60000);
+  scrubber.max = local.minutes - 1;
+  byId('timeline-date').textContent = new Intl.DateTimeFormat('en-US', {
+    timeZone: observation.zone, month: 'long', day: 'numeric', year: 'numeric',
+  }).format(local.start);
+}
+
+function updateSky(instant) {
+  if (instant < skyDay.start || instant >= skyDay.end) {
+    loadSkyDay(localDay(day.dateAt(instant), observation.zone));
+  }
+  const elapsed = (instant - skyDay.start) / 60000;
+  const date = new Date(instant);
+  const sky = position(target, date, observation);
+  const localTime = skyDay.clock.format(date);
+  current = { ...sky, date, minute: elapsed, point: skyPoint(elapsed), label: target + ' · ' + localTime };
+  scrubber.value = Math.floor(elapsed);
+  scrubber.setAttribute('aria-valuetext', localTime + ', ' + sky.altitude.toFixed(1) + ' degrees altitude');
+  byId('azimuth').textContent = sky.azimuth.toFixed(1) + '° ' + compassPoint(sky.azimuth);
+  byId('altitude').textContent = (sky.altitude >= 0 ? '+' : '−') + Math.abs(sky.altitude).toFixed(1) + '°';
+  byId('local-time').textContent = localTime;
+}
+
+function renderSky() {
+  redrawMap();
+  renderChart(chart, samples, current, (skyDay.end - skyDay.start) / 60000);
 }
 
 function updateTime(value) {
@@ -183,30 +220,23 @@ function updateTime(value) {
   walker = null;
   byId('trip-progress').textContent = '';
   minute = Math.max(0, Math.min(day.minutes - 1, value));
-  const date = minutesToDate(minute);
-  const sky = position(target, date, observation);
-  const localTime = readClock(minute);
-  current = { ...sky, minute, point: directPosition(minute), label: target + ' · ' + localTime };
-  trip = walkingPath(origin, sky.azimuth, range, route === 'roads' ? network : null);
+  departureInstant = minutesToDate(minute).getTime();
+  updateSky(departureInstant);
+  const heading = current.azimuth;
+  trip = walkingPath(origin, heading, range, route === 'roads' ? network : null);
   walkButton.disabled = !trip;
   byId('walk-reset').disabled = !trip;
-  const endpoint = destinationAt(observation, sky.azimuth, range);
+  const endpoint = destinationAt(observation, heading, range);
   const summary = byId('trip-summary');
   summary.textContent = trip
-    ? formatMiles(trip.length) + ' · ' + Math.round(sky.azimuth) % 360 + '° ' + compassPoint(sky.azimuth)
+    ? formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading)
     : formatMiles(range) + ' requested · Choose Direct to continue';
   summary.title = route === 'direct'
     ? 'Destination: ' + formatCoordinate(endpoint.lat, 'N', 'S') + ', ' + formatCoordinate(endpoint.lon, 'E', 'W')
     : '';
-  scrubber.value = Math.floor(minute);
-  scrubber.setAttribute('aria-valuetext', localTime + ', ' + sky.altitude.toFixed(1) + ' degrees altitude');
-  timeInput.value = localTime;
-  byId('azimuth').textContent = sky.azimuth.toFixed(1) + '° ' + compassPoint(sky.azimuth);
-  byId('altitude').textContent = (sky.altitude >= 0 ? '+' : '−') + Math.abs(sky.altitude).toFixed(1) + '°';
-  byId('local-time').textContent = localTime;
+  timeInput.value = readClock(minute);
   updateLandmarks();
-  redrawMap();
-  renderChart(chart, samples, current, day.minutes);
+  renderSky();
 }
 
 function setWalking(playing) {
@@ -225,7 +255,8 @@ function advanceWalk(now) {
   if (lastFrame === null) lastFrame = now;
   if (now - lastFrame >= 30) {
     const delta = Math.min(now - lastFrame, 100);
-    const next = Math.min(trip.length, walker.traveled + delta * speed * kilometersPerMile / 60000);
+    const kilometersPerHour = speed * kilometersPerMile;
+    const next = Math.min(trip.length, walker.traveled + delta * kilometersPerHour / 60000);
     lastFrame = now;
     const point = pointAlongWalk(trip, next);
     if (Math.abs(point[0] - walker.point[0]) > .0001) walker.facing = point[0] > walker.point[0] ? 1 : -1;
@@ -239,7 +270,8 @@ function advanceWalk(now) {
       walker.phase += delta * .013;
       walker.stride = reducedMotion.matches ? 0 : 1.3 * Math.sin(walker.phase);
     }
-    redrawMap();
+    updateSky(departureInstant + Math.round(next * 3600000 / kilometersPerHour));
+    renderSky();
   }
   if (walking) walkFrame = requestAnimationFrame(advanceWalk);
 }
@@ -272,19 +304,9 @@ function rebuild() {
     dateInput.value = lastDate;
     day = localDay(lastDate, observation.zone);
   }
-  const intervals = Math.ceil(day.minutes / sampleInterval);
-  samples = Array.from({ length: intervals + 1 }, (_, index) => {
-    const minute = index === intervals ? day.minutes : index * sampleInterval;
-    const sky = position(target, minutesToDate(minute), observation);
-    return { ...sky, minute, point: groundPoint(sky) };
-  });
-  samples.clock = value => value === day.minutes ? '24:00' : readClock(value);
-  scrubber.max = day.minutes - 1;
+  loadSkyDay(day);
   byId('arc-label').textContent = target + ' arc';
   byId('coordinates').textContent = formatCoordinate(observation.lat, 'N', 'S') + '  ·  ' + formatCoordinate(observation.lon, 'E', 'W');
-  byId('timeline-date').textContent = new Intl.DateTimeFormat('en-US', {
-    timeZone: observation.zone, month: 'long', day: 'numeric', year: 'numeric',
-  }).format(minutesToDate(0));
   byId('timezone').textContent = observation.zone.replaceAll('_', ' ') + ' · Local time';
   updateTime(inputMinute());
 }
@@ -361,7 +383,11 @@ timeInput.addEventListener('focus', () => {
 });
 timeInput.addEventListener('change', () => updateTime(inputMinute()));
 scrubber.addEventListener('input', () => {
-  if (walking) setWalking(false);
+  if (skyDay.start !== day.start) {
+    day = skyDay;
+    lastDate = day.dateAt(day.start);
+    dateInput.value = lastDate;
+  }
   updateTime(Number(scrubber.value));
 });
 walkButton.addEventListener('click', () => {
@@ -373,17 +399,18 @@ walkButton.addEventListener('click', () => {
   }
   if (!walker || walker.traveled >= trip.length) resetWalker();
   setWalking(true);
-  redrawMap();
+  renderSky();
 });
 byId('walk-reset').addEventListener('click', () => {
   if (!trip) return;
   if (walking) setWalking(false);
   resetWalker();
-  redrawMap();
+  renderSky();
 });
 function resetWalker() {
   walker = { facing: 1, phase: 0, stride: 0, traveled: 0, point: trip.points[0], label: '0 mi' };
   byId('trip-progress').textContent = '0 mi / ' + formatMiles(trip.length);
+  updateSky(departureInstant);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && walking) {
@@ -595,10 +622,7 @@ map.addEventListener('keydown', event => {
 
 rebuild();
 restorePlaceMap();
-const resizeObserver = new ResizeObserver(() => {
-  redrawMap();
-  renderChart(chart, samples, current, day.minutes);
-});
+const resizeObserver = new ResizeObserver(renderSky);
 resizeObserver.observe(map);
 resizeObserver.observe(chart);
 new ResizeObserver(drawWorldPicker).observe(worldCanvas);
