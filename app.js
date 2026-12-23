@@ -1,0 +1,618 @@
+import './icons.js';
+import { position, fixedStar, localDay, planets, polaris, constellations } from './astronomy.js';
+import {
+  cities, majorCities, nearbyCityMap, streetNetwork, nearbyPoints, walkingPath, pointAlongWalk,
+  kilometersPerMile, destinationAt, geographicOffset,
+} from './geography.js';
+import { projectSky, renderMap, renderChart } from './map.js';
+import { loadWorld, localLand, renderWorld, worldPoint } from './world.js';
+import { downloadPlaceMap, loadPlaceMap, placeMapArea, savedPlaceMap } from './place-map.js';
+
+const byId = id => document.getElementById(id);
+const cityInput = byId('city');
+const dateInput = byId('date');
+const timeInput = byId('time');
+const scrubber = byId('scrubber');
+const map = byId('map');
+const chart = byId('chart');
+const pointsButton = byId('points-button');
+const pointsList = byId('points');
+const customForm = byId('custom-location');
+const latitude = byId('latitude');
+const longitude = byId('longitude');
+const customZone = byId('custom-zone');
+const locationStatus = byId('location-status');
+const worldDialog = byId('world-dialog');
+const worldCanvas = byId('world-map');
+const walkButton = byId('walk-toggle');
+const speedInput = byId('travel-speed');
+const durationInput = byId('travel-time');
+const loadMapButton = byId('load-place-map');
+const loadMapStatus = byId('load-map-status');
+const downloadMapButton = byId('download-place-map');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const worldPlaces = Object.values({ ...cities, ...majorCities });
+const sampleInterval = 10;
+const availableZones = new Set([
+  'UTC', Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ...Object.values({ ...cities, ...majorCities }).map(location => location.zone),
+  ...(Intl.supportedValuesOf?.('timeZone') ?? []),
+]);
+for (const [label, entries] of [['Cities with street maps', cities], ['Major cities', majorCities]]) {
+  const group = document.createElement('optgroup');
+  group.label = label;
+  for (const [key, city] of Object.entries(entries)) group.append(new Option(city.name, key));
+  cityInput.append(group);
+  if (entries === cities) cityInput.add(new Option('Custom coordinates…', 'custom'));
+}
+for (const zone of [...availableZones].sort()) customZone.add(new Option(zone.replaceAll('_', ' '), zone));
+cityInput.value = 'sf';
+
+let observation = cities.sf;
+let city = cities.sf;
+let network = streetNetwork(city);
+let origin = [0, 0];
+let viewCenter = city.center;
+let target = 'Sun';
+let route = 'direct';
+let day, samples, minute, current, mapResult;
+let lastDate = dateInput.value;
+let speed = 3;
+let duration = 60;
+let range = speed * kilometersPerMile;
+let trip = null;
+let nearby = [];
+let selected = null;
+let world = null;
+let worldLand = null;
+let worldUnavailable = false;
+let worldCursor;
+let cachedWorldArea;
+let cachedWorldRange;
+let detailMap = null;
+let detailArea;
+const pendingMaps = new Set();
+let walker = null;
+let walking = false;
+let walkFrame = 0;
+let lastFrame = null;
+const camera = { x: city.center[0], y: city.center[1], zoom: 1 };
+const minutesToDate = value => new Date(day.start + value * 60000);
+const readClock = value => day.clock.format(minutesToDate(value));
+const compassPoint = azimuth => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(azimuth / 22.5) % 16];
+const groundPoint = sky => projectSky(sky, range).map((value, axis) => value + origin[axis]);
+const formatCoordinate = (value, positive, negative) => Math.abs(value).toFixed(4) + '°' + (value === 0 ? '' : ' ' + (value > 0 ? positive : negative));
+const formatMiles = kilometers => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(kilometers / kilometersPerMile) + ' mi';
+
+function redrawMap() {
+  const useCityMap = city && range <= 13;
+  mapResult = renderMap(map, {
+    city: useCityMap ? city : null, worldLand, origin, network: useCityMap ? network : null,
+    samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range,
+    detailStreets: detailMap?.streets,
+  }, camera);
+  const estimated = 75 / (mapResult.scale * kilometersPerMile);
+  const power = 10 ** Math.floor(Math.log10(estimated));
+  const mile = ([1, 2, 5].filter(factor => factor * power <= estimated).at(-1) ?? 1) * power;
+  byId('scale-label').textContent = formatMiles(mile * kilometersPerMile);
+  byId('scale-line').style.width = mile * kilometersPerMile * mapResult.scale + 'px';
+}
+
+function skyLayers() {
+  const date = minutesToDate(minute);
+  const overlays = [];
+  if (byId('planets').checked) {
+    const sun = position('Sun', date, observation);
+    const items = planets.map(name => ({ name, ...position(name, date, observation) }))
+      .filter(item => sun.altitude < -4 && item.altitude > 3)
+      .map(item => ({ name: item.name, point: groundPoint(item) }));
+    overlays.push({ color: '#e8ac78', items });
+  }
+  if (byId('polaris').checked) {
+    const star = fixedStar(polaris, date, observation);
+    if (star.altitude > 0) overlays.push({ color: '#c4a8fc', items: [{ name: 'Polaris', point: groundPoint(star) }] });
+  }
+  if (byId('constellations').checked) {
+    for (const figure of constellations) {
+      const stars = figure.stars.map(star => fixedStar(star, date, observation));
+      const visible = stars.map(star => star.altitude > 0 ? groundPoint(star) : null);
+      const items = visible.filter(Boolean).map(point => ({ point }));
+      if (items.length) items[0].name = figure.name;
+      overlays.push({ color: '#a7b4fc', items, lines: figure.edges.flatMap(([a,b]) => visible[a] && visible[b] ? [[visible[a], visible[b]]] : []) });
+    }
+  }
+  const hasLayers = ['planets', 'polaris', 'constellations'].some(id => byId(id).checked);
+  let mode = route === 'direct' ? 'Straight trip' : trip ? 'Road-snapped trip' : 'No road route in this range';
+  if ((route === 'direct' || trip) && hasLayers && !overlays.some(layer => layer.items.length)) mode += ' · Sky layers empty';
+  byId('map-mode').textContent = mode;
+  return overlays;
+}
+
+function selectLandmark(landmark, center = false) {
+  selected = landmark;
+  if (center) {
+    [camera.x, camera.y] = landmark.point;
+    togglePoints(false);
+  }
+  redrawMap();
+}
+
+function togglePoints(open) {
+  pointsList.hidden = !open;
+  pointsButton.setAttribute('aria-expanded', open);
+}
+
+function updateLandmarks() {
+  const on = (city || detailMap?.points.length) && byId('landmarks').checked;
+  const known = city?.points ?? [];
+  const downloaded = detailMap?.points.filter(point => !known.some(landmark => landmark[2] === point[2])) ?? [];
+  byId('landmark-key').hidden = !on;
+  nearby = on && trip ? nearbyPoints({ points: [...known, ...downloaded] }, [trip.points]) : [];
+  selected = null;
+  pointsButton.hidden = !on;
+  byId('points-count').textContent = nearby.length + (nearby.length === 1 ? ' landmark' : ' landmarks');
+  pointsList.replaceChildren();
+  if (!on) togglePoints(false);
+  if (nearby.length === 0) {
+    const message = document.createElement('p');
+    message.textContent = 'No bundled landmarks within 700 m of this path.';
+    pointsList.append(message);
+  }
+  for (const landmark of nearby) {
+    const button = document.createElement('button');
+    const name = document.createElement('span');
+    const location = document.createElement('small');
+    name.textContent = landmark.name;
+    location.textContent = Math.round(landmark.distance * 1000 / 10) * 10 + ' m';
+    button.append(name, location);
+    button.addEventListener('click', () => selectLandmark(landmark, true));
+    pointsList.append(button);
+  }
+}
+
+function directPosition(when) {
+  const index = Math.floor(when / sampleInterval);
+  const start = samples[index];
+  const end = samples[index + 1];
+  const fraction = (when - start.minute) / (end.minute - start.minute);
+  return start.point.map((value, axis) => value + (end.point[axis] - value) * fraction);
+}
+
+function updateTime(value) {
+  if (walking) setWalking(false);
+  walker = null;
+  byId('trip-progress').textContent = '';
+  minute = Math.max(0, Math.min(day.minutes - 1, value));
+  const date = minutesToDate(minute);
+  const sky = position(target, date, observation);
+  const localTime = readClock(minute);
+  current = { ...sky, minute, point: directPosition(minute), label: target + ' · ' + localTime };
+  trip = walkingPath(origin, sky.azimuth, range, route === 'roads' ? network : null);
+  walkButton.disabled = !trip;
+  byId('walk-reset').disabled = !trip;
+  const endpoint = destinationAt(observation, sky.azimuth, range);
+  const summary = byId('trip-summary');
+  summary.textContent = trip
+    ? formatMiles(trip.length) + ' · ' + Math.round(sky.azimuth) % 360 + '° ' + compassPoint(sky.azimuth)
+    : formatMiles(range) + ' requested · Choose Direct to continue';
+  summary.title = route === 'direct'
+    ? 'Destination: ' + formatCoordinate(endpoint.lat, 'N', 'S') + ', ' + formatCoordinate(endpoint.lon, 'E', 'W')
+    : '';
+  scrubber.value = Math.floor(minute);
+  scrubber.setAttribute('aria-valuetext', localTime + ', ' + sky.altitude.toFixed(1) + ' degrees altitude');
+  timeInput.value = localTime;
+  byId('azimuth').textContent = sky.azimuth.toFixed(1) + '° ' + compassPoint(sky.azimuth);
+  byId('altitude').textContent = (sky.altitude >= 0 ? '+' : '−') + Math.abs(sky.altitude).toFixed(1) + '°';
+  byId('local-time').textContent = localTime;
+  updateLandmarks();
+  redrawMap();
+  renderChart(chart, samples, current, day.minutes);
+}
+
+function setWalking(playing) {
+  walking = playing;
+  cancelAnimationFrame(walkFrame);
+  lastFrame = null;
+  walkButton.querySelector('[data-icon="play"]').hidden = playing;
+  walkButton.querySelector('[data-icon="pause"]').hidden = !playing;
+  byId('walk-action').textContent = playing ? 'Pause trip' : 'Play trip';
+  if (playing) walkFrame = requestAnimationFrame(advanceWalk);
+  else if (walker) walker.stride = 0;
+}
+
+function advanceWalk(now) {
+  if (!walking) return;
+  if (lastFrame === null) lastFrame = now;
+  if (now - lastFrame >= 30) {
+    const delta = Math.min(now - lastFrame, 100);
+    const next = Math.min(trip.length, walker.traveled + delta * speed * kilometersPerMile / 60000);
+    lastFrame = now;
+    const point = pointAlongWalk(trip, next);
+    if (Math.abs(point[0] - walker.point[0]) > .0001) walker.facing = point[0] > walker.point[0] ? 1 : -1;
+    walker.point = point;
+    walker.traveled = next;
+    walker.label = formatMiles(next);
+    byId('trip-progress').textContent = walker.label + ' / ' + formatMiles(trip.length);
+    if (next >= trip.length) {
+      setWalking(false);
+    } else {
+      walker.phase += delta * .013;
+      walker.stride = reducedMotion.matches ? 0 : 1.3 * Math.sin(walker.phase);
+    }
+    redrawMap();
+  }
+  if (walking) walkFrame = requestAnimationFrame(advanceWalk);
+}
+
+function inputMinute() {
+  const requested = timeInput.value;
+  if (!requested) return minute ?? 0;
+  const wallMinutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+  const requestedMinute = wallMinutes(requested);
+  let following = null;
+  for (let m = 0; m < day.minutes; m++) {
+    const candidate = readClock(m);
+    if (candidate === requested) return m;
+    if (following === null && wallMinutes(candidate) > requestedMinute) following = m;
+  }
+  return following ?? day.minutes - 1;
+}
+
+function rebuild() {
+  if (walking) setWalking(false);
+  walker = null;
+  if (speedInput.validity.valid) speed = speedInput.valueAsNumber;
+  if (durationInput.validity.valid) duration = durationInput.valueAsNumber;
+  range = speed * duration / 60 * kilometersPerMile;
+  refreshWorldLand();
+  if (dateInput.validity.valid) lastDate = dateInput.value;
+  day = localDay(lastDate, observation.zone);
+  if (day.minutes === 0) {
+    lastDate = day.dateAt(day.end);
+    dateInput.value = lastDate;
+    day = localDay(lastDate, observation.zone);
+  }
+  const intervals = Math.ceil(day.minutes / sampleInterval);
+  samples = Array.from({ length: intervals + 1 }, (_, index) => {
+    const minute = index === intervals ? day.minutes : index * sampleInterval;
+    const sky = position(target, minutesToDate(minute), observation);
+    return { ...sky, minute, point: groundPoint(sky) };
+  });
+  samples.clock = value => value === day.minutes ? '24:00' : readClock(value);
+  scrubber.max = day.minutes - 1;
+  byId('arc-label').textContent = target + ' arc';
+  byId('coordinates').textContent = formatCoordinate(observation.lat, 'N', 'S') + '  ·  ' + formatCoordinate(observation.lon, 'E', 'W');
+  byId('timeline-date').textContent = new Intl.DateTimeFormat('en-US', {
+    timeZone: observation.zone, month: 'long', day: 'numeric', year: 'numeric',
+  }).format(minutesToDate(0));
+  byId('timezone').textContent = observation.zone.replaceAll('_', ' ') + ' · Local time';
+  updateTime(inputMinute());
+}
+
+function resetMap() {
+  [camera.x, camera.y] = viewCenter;
+  camera.zoom = 1;
+  selected = null;
+  if (mapResult) redrawMap();
+}
+
+function activateLocation(location, mapDetails) {
+  observation = location;
+  detailMap = null;
+  const mapCity = mapDetails?.city ?? null;
+  if (mapCity !== city) network = mapCity ? streetNetwork(mapCity) : null;
+  city = mapCity;
+  origin = mapDetails?.origin ?? [0, 0];
+  viewCenter = mapDetails?.center ?? origin;
+  [camera.x, camera.y] = viewCenter;
+  camera.zoom = 1;
+  const roadButton = document.querySelector('[data-route="roads"]');
+  roadButton.disabled = !city;
+  byId('landmarks').disabled = !city;
+  if (!city && route === 'roads') {
+    route = 'direct';
+    roadButton.setAttribute('aria-pressed', false);
+    document.querySelector('[data-route="direct"]').setAttribute('aria-pressed', true);
+  }
+  rebuild();
+  restorePlaceMap();
+}
+
+function applyCoordinates(lat, lon, zone) {
+  const mapDetails = nearbyCityMap({ lat, lon });
+  activateLocation({ lat, lon, zone: zone || mapDetails?.city.zone || 'UTC' }, mapDetails);
+  locationStatus.textContent = 'Custom location applied.';
+}
+
+cityInput.addEventListener('change', () => {
+  const key = cityInput.value;
+  customForm.hidden = key !== 'custom';
+  if (key === 'custom') {
+    if (!latitude.value && !longitude.value) {
+      latitude.value = observation.lat;
+      longitude.value = observation.lon;
+    }
+    locationStatus.textContent = 'Apply coordinates to update the map.';
+    latitude.focus();
+    return;
+  }
+  const preset = cities[key];
+  activateLocation(preset ?? majorCities[key], preset ? { city: preset, center: preset.center } : null);
+});
+
+customForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!customForm.reportValidity()) return;
+  applyCoordinates(latitude.valueAsNumber, longitude.valueAsNumber, customZone.value);
+});
+customForm.addEventListener('input', () => {
+  locationStatus.textContent = 'Apply coordinates to update the map.';
+});
+dateInput.addEventListener('change', rebuild);
+for (const input of [speedInput, durationInput]) {
+  input.addEventListener('change', () => {
+    if (!input.reportValidity()) return;
+    resetMap();
+    rebuild();
+  });
+}
+timeInput.addEventListener('focus', () => {
+  if (walking) { setWalking(false); redrawMap(); }
+});
+timeInput.addEventListener('change', () => updateTime(inputMinute()));
+scrubber.addEventListener('input', () => {
+  if (walking) setWalking(false);
+  updateTime(Number(scrubber.value));
+});
+walkButton.addEventListener('click', () => {
+  if (!trip) return;
+  if (walking) {
+    setWalking(false);
+    redrawMap();
+    return;
+  }
+  if (!walker || walker.traveled >= trip.length) resetWalker();
+  setWalking(true);
+  redrawMap();
+});
+byId('walk-reset').addEventListener('click', () => {
+  if (!trip) return;
+  if (walking) setWalking(false);
+  resetWalker();
+  redrawMap();
+});
+function resetWalker() {
+  walker = { facing: 1, phase: 0, stride: 0, traveled: 0, point: trip.points[0], label: '0 mi' };
+  byId('trip-progress').textContent = '0 mi / ' + formatMiles(trip.length);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && walking) {
+    setWalking(false);
+    redrawMap();
+  }
+});
+
+function refreshWorldLand() {
+  const useCityMap = city && range <= 13;
+  if (!useCityMap && world && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
+    worldLand = localLand(world, observation, Math.max(100, range * 4));
+    cachedWorldArea = observation;
+    cachedWorldRange = range;
+  }
+  byId('map-note').textContent = useCityMap
+    ? 'Ground projection · Schematic map'
+    : world ? 'Natural Earth · 1:50 million · Regional detail'
+      : worldUnavailable ? 'Coordinate grid · World map unavailable' : 'Loading regional map…';
+}
+
+function applyPlaceMap(result) {
+  const { data, offline } = result;
+  const toPoint = ([lon, lat]) => geographicOffset(observation, lat, lon).map((value, index) => value + origin[index]);
+  const streets = [];
+  const points = [];
+  for (const feature of data.features) {
+    if (feature.geometry.type === 'LineString') streets.push(feature.geometry.coordinates.map(toPoint));
+    if (feature.geometry.type === 'Point') points.push([...toPoint(feature.geometry.coordinates), feature.properties.name]);
+  }
+  detailMap = { data, streets, points };
+  byId('landmarks').disabled = !city && points.length === 0;
+  downloadMapButton.hidden = false;
+  byId('map-attribution').hidden = false;
+  byId('load-map-label').textContent = 'Reload map';
+  loadMapStatus.textContent = data.features.length
+    ? offline ? 'Map saved for offline use' : 'Map loaded · Browser storage unavailable'
+    : 'No mapped streets or landmarks in this area';
+  updateLandmarks();
+  redrawMap();
+}
+
+async function restorePlaceMap() {
+  const area = placeMapArea(observation);
+  detailArea = area;
+  downloadMapButton.hidden = true;
+  byId('map-attribution').hidden = true;
+  byId('load-map-label').textContent = 'Load map';
+  loadMapButton.disabled = pendingMaps.size > 0;
+  loadMapStatus.textContent = pendingMaps.has(area.key) ? 'Loading local map…'
+    : loadMapButton.disabled ? 'Another map is loading…' : '';
+  const cached = await savedPlaceMap(area);
+  if (cached && detailArea === area && !pendingMaps.has(area.key)) applyPlaceMap(cached);
+}
+
+loadMapButton.addEventListener('click', async () => {
+  if (!detailArea || pendingMaps.size) return;
+  const area = detailArea;
+  pendingMaps.add(area.key);
+  loadMapButton.disabled = true;
+  loadMapStatus.textContent = 'Loading local map…';
+  try {
+    const result = await loadPlaceMap(area);
+    if (detailArea.key === area.key) applyPlaceMap(result);
+  } catch (error) {
+    if (detailArea.key === area.key) {
+      loadMapStatus.textContent = error.name === 'TimeoutError'
+        ? 'Map service timed out. Try again shortly.'
+        : 'Map unavailable. Check your connection and try again.';
+    }
+  } finally {
+    pendingMaps.delete(area.key);
+    loadMapButton.disabled = false;
+    if (detailArea.key !== area.key && !detailMap) loadMapStatus.textContent = '';
+  }
+});
+downloadMapButton.addEventListener('click', () => {
+  if (detailMap) downloadPlaceMap(detailArea, detailMap.data);
+});
+
+function drawWorldPicker() {
+  if (!worldDialog.open) return;
+  renderWorld(worldCanvas, world ?? [], worldPlaces, worldCursor);
+  byId('world-point').textContent = [
+    formatCoordinate(worldCursor.lat, 'N', 'S'),
+    formatCoordinate(worldCursor.lon, 'E', 'W'),
+  ].join(' · ');
+}
+
+function chooseWorldPoint({ lat, lon }) {
+  cityInput.value = 'custom';
+  customForm.hidden = false;
+  latitude.value = lat.toFixed(4);
+  longitude.value = lon.toFixed(4);
+  customZone.value = '';
+  applyCoordinates(latitude.valueAsNumber, longitude.valueAsNumber, '');
+  worldDialog.close();
+}
+
+byId('open-world').addEventListener('click', () => {
+  if (walking) { setWalking(false); redrawMap(); }
+  worldCursor = { lat: observation.lat, lon: observation.lon };
+  worldDialog.showModal();
+  worldCanvas.focus();
+  drawWorldPicker();
+});
+worldCanvas.addEventListener('click', event => {
+  const { left, top, width, height } = worldCanvas.getBoundingClientRect();
+  chooseWorldPoint(worldPoint(event.clientX - left, event.clientY - top, width, height));
+});
+worldCanvas.addEventListener('keydown', event => {
+  const moves = { ArrowLeft: [0,-1], ArrowRight: [0,1], ArrowUp: [1,0], ArrowDown: [-1,0] };
+  if (moves[event.key]) {
+    const [dy, dx] = moves[event.key];
+    const step = event.shiftKey ? 10 : 1;
+    worldCursor.lat = Math.max(-90, Math.min(90, worldCursor.lat + dy * step));
+    worldCursor.lon = ((worldCursor.lon + dx * step + 540) % 360) - 180;
+    drawWorldPicker();
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    chooseWorldPoint(worldCursor);
+  } else {
+    return;
+  }
+  event.preventDefault();
+});
+
+for (const [key, change] of [['body', value => { target = value; }], ['route', value => { route = value; }]]) {
+  const group = Array.from(document.querySelectorAll('[data-' + key + ']'));
+  for (const button of group) {
+    button.addEventListener('click', () => {
+      group.forEach(item => item.setAttribute('aria-pressed', item === button));
+      change(button.dataset[key]);
+      rebuild();
+    });
+  }
+}
+for (const id of ['planets', 'polaris', 'constellations']) byId(id).addEventListener('change', redrawMap);
+byId('landmarks').addEventListener('change', () => { updateLandmarks(); redrawMap(); });
+pointsButton.addEventListener('click', () => togglePoints(pointsList.hidden));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !pointsList.hidden) {
+    togglePoints(false);
+    pointsButton.focus();
+  }
+});
+
+function zoom(factor, x = 0, y = 0) {
+  const next = Math.max(.55, Math.min(4.5, camera.zoom * factor));
+  const shift = (1 - camera.zoom / next) / mapResult.scale;
+  camera.x += x * shift;
+  camera.y -= y * shift;
+  camera.zoom = next;
+  redrawMap();
+}
+
+byId('zoom-in').addEventListener('click', () => zoom(1.27));
+byId('zoom-out').addEventListener('click', () => zoom(1 / 1.27));
+byId('recenter').addEventListener('click', resetMap);
+byId('north').addEventListener('click', resetMap);
+
+let dragging;
+map.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || dragging) return;
+  dragging = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: camera.x, y: camera.y, moved: false };
+  map.setPointerCapture(event.pointerId);
+});
+map.addEventListener('pointermove', event => {
+  if (dragging?.id !== event.pointerId) return;
+  const dx = event.clientX - dragging.startX, dy = event.clientY - dragging.startY;
+  if (!dragging.moved && Math.hypot(dx, dy) < 4) return;
+  dragging.moved = true;
+  map.classList.add('dragging');
+  const limit = Math.max(15, range * 2.5);
+  camera.x = Math.max(-limit, Math.min(limit, dragging.x - dx / mapResult.scale));
+  camera.y = Math.max(-limit, Math.min(limit, dragging.y + dy / mapResult.scale));
+  redrawMap();
+});
+map.addEventListener('pointerup', event => {
+  if (dragging?.id !== event.pointerId) return;
+  if (!dragging.moved) {
+    const { left, top } = map.getBoundingClientRect();
+    const marker = mapResult.markers.find(({ x, y }) => Math.hypot(x - (event.clientX - left), y - (event.clientY - top)) < 11);
+    selectLandmark(marker?.landmark ?? null);
+  }
+  dragging = null;
+  map.classList.remove('dragging');
+});
+map.addEventListener('lostpointercapture', () => { dragging = null; map.classList.remove('dragging'); });
+map.addEventListener('wheel', event => {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  const rect = map.getBoundingClientRect();
+  zoom(event.deltaY < 0 ? 1.14 : 1 / 1.14, event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
+}, { passive: false });
+map.addEventListener('keydown', event => {
+  const movements = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,1], ArrowDown: [0,-1] };
+  if (movements[event.key]) {
+    const [x,y] = movements[event.key];
+    const limit = Math.max(15, range * 2.5);
+    camera.x = Math.max(-limit, Math.min(limit, camera.x + x * 45 / mapResult.scale));
+    camera.y = Math.max(-limit, Math.min(limit, camera.y + y * 45 / mapResult.scale));
+    redrawMap();
+  } else if (event.key === '+' || event.key === '=') zoom(1.27);
+  else if (event.key === '-') zoom(1 / 1.27);
+  else if (event.key === 'Home') resetMap();
+  else return;
+  event.preventDefault();
+});
+
+rebuild();
+restorePlaceMap();
+const resizeObserver = new ResizeObserver(() => {
+  redrawMap();
+  renderChart(chart, samples, current, day.minutes);
+});
+resizeObserver.observe(map);
+resizeObserver.observe(chart);
+new ResizeObserver(drawWorldPicker).observe(worldCanvas);
+loadWorld().then(data => {
+  world = data;
+  refreshWorldLand();
+  if (!city || range > 13) redrawMap();
+  drawWorldPicker();
+}).catch(error => {
+  worldUnavailable = true;
+  refreshWorldLand();
+  console.warn('World map unavailable:', error);
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(error => {
+  document.querySelector('.offline').textContent = 'Local calculations';
+  console.warn('Offline cache unavailable:', error);
+});

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101019">
+  <title>Celestial Arc — Observation planner</title>
+  <link rel="icon" href="./assets/orbit.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script>
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+    }
+  </script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="wordmark" href="./"><img src="./assets/orbit.svg" width="36" height="36" alt="">Celestial<span>Arc</span></a>
+      <span class="offline"><i></i> Offline ready</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro">
+      <div>
+        <p class="eyebrow"><span data-icon="sparkles"></span> CELESTIAL NAVIGATION</p>
+        <h1>Observation planner<span>.</span></h1>
+        <p class="subtitle">Trace the daily path of the Sun or Moon and plan a walk along its bearing.</p>
+      </div>
+      <div class="coordinates"><span data-icon="map-pin"></span><span id="coordinates"></span></div>
+    </section>
+
+    <div class="workspace">
+      <aside class="panel sidebar" aria-label="Observation settings">
+        <div class="settings">
+          <h2><span data-icon="sliders"></span> Observation</h2>
+          <div class="field">
+            <label for="city">Starting location</label>
+            <div class="input-wrap"><span data-icon="map-pin"></span><select id="city"></select><span class="chevron" data-icon="chevron-down"></span></div>
+            <button class="world-picker" id="open-world" type="button" aria-haspopup="dialog"><span data-icon="globe"></span> Pick on world map</button>
+          </div>
+          <form id="custom-location" class="custom-location" hidden>
+            <div class="coordinate-fields">
+              <div class="field"><label for="latitude">Latitude</label><div class="input-wrap"><input id="latitude" type="number" inputmode="decimal" min="-90" max="90" step="any" aria-describedby="coordinate-hint" required></div></div>
+              <div class="field"><label for="longitude">Longitude</label><div class="input-wrap"><input id="longitude" type="number" inputmode="decimal" min="-180" max="180" step="any" aria-describedby="coordinate-hint" required></div></div>
+            </div>
+            <p id="coordinate-hint" class="location-status">Use negative values for south and west.</p>
+            <div class="field">
+              <label for="custom-zone">Time zone</label>
+              <div class="input-wrap"><select id="custom-zone"><option value="">Automatic (city zone or UTC)</option></select><span class="chevron" data-icon="chevron-down"></span></div>
+            </div>
+            <button class="apply-location" type="submit">Apply location</button>
+            <p id="location-status" class="location-status" role="status"></p>
+          </form>
+          <div class="date-time">
+            <div class="field"><label for="date">Date</label><div class="input-wrap"><input id="date" type="date" value="2026-06-21" min="1901-01-01" max="2099-12-31" required></div></div>
+            <div class="field"><label for="time">Local time</label><div class="input-wrap"><input id="time" type="time" value="16:00" required></div></div>
+          </div>
+          <div class="field">
+            <span class="label" id="body-label">Target body</span>
+            <div class="segmented body-picker" role="group" aria-labelledby="body-label">
+              <button type="button" data-body="Sun" aria-pressed="true"><span data-icon="sun"></span> Sun</button>
+              <button type="button" data-body="Moon" aria-pressed="false"><span data-icon="moon"></span> Moon</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings">
+          <h2><span data-icon="layers"></span> Sky layers</h2>
+          <label class="toggle-row"><span class="layer-icon planets" data-icon="planet"></span><span>Visible planets</span><input id="planets" type="checkbox" role="switch"><i></i></label>
+          <label class="toggle-row"><span class="layer-icon polaris" data-icon="star"></span><span>North Star</span><input id="polaris" type="checkbox" role="switch"><i></i></label>
+          <label class="toggle-row"><span class="layer-icon stars" data-icon="constellation"></span><span>Constellations</span><input id="constellations" type="checkbox" role="switch"><i></i></label>
+        </div>
+
+        <div class="settings routing">
+          <h2><span data-icon="route"></span> Routing</h2>
+          <div class="segmented" role="group" aria-label="Routing mode">
+            <button type="button" data-route="direct" aria-pressed="true"><span data-icon="arrow-up-right"></span> Direct</button>
+            <button type="button" data-route="roads" aria-pressed="false"><span data-icon="route"></span> Road snap</button>
+          </div>
+          <div class="trip-fields coordinate-fields">
+            <div class="field"><label for="travel-speed">Speed (mph)</label><div class="input-wrap"><input id="travel-speed" inputmode="decimal" type="number" min="0.1" max="150" step="any" value="3" required></div></div>
+            <div class="field"><label for="travel-time">Travel time (min)</label><div class="input-wrap"><input id="travel-time" inputmode="decimal" type="number" min="1" max="480" step="any" value="60" required></div></div>
+          </div>
+          <p class="trip-summary" id="trip-summary"></p>
+          <label class="toggle-row landmark-row"><span class="layer-icon landmarks" data-icon="flag"></span><span>Nearby landmarks</span><input id="landmarks" type="checkbox" role="switch" checked><i></i></label>
+        </div>
+      </aside>
+
+      <section class="panel map-panel" aria-labelledby="map-title">
+        <div class="panel-header">
+          <div class="panel-title"><span data-icon="map"></span><h2 id="map-title">Celestial map</h2></div>
+          <span class="map-mode"><i></i><span id="map-mode">Direct path</span></span>
+        </div>
+        <div class="map-view" id="map-view">
+          <canvas id="map" tabindex="0" aria-label="Interactive celestial map. Arrow keys pan, plus and minus zoom, and Home resets the view."></canvas>
+          <button id="north" class="compass" type="button" title="Reset map view" aria-label="Reset map view"><small>N</small><span data-icon="compass-needle"></span></button>
+          <div class="map-controls">
+            <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in" data-icon="plus"></button>
+            <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out" data-icon="minus"></button>
+            <button type="button" id="recenter" title="Recenter map" aria-label="Recenter map" data-icon="locate"></button>
+          </div>
+          <div class="legend"><span><i class="arc-key"></i> <span id="arc-label">Sun arc</span></span><span><i class="walk-key"></i> Trip</span><span><i class="observer-key"></i> Start</span><span id="landmark-key"><i class="landmark-key"></i> Landmark</span></div>
+          <div class="scale"><span id="scale-label">1 km</span><i id="scale-line"></i></div>
+        </div>
+        <div class="map-footer">
+          <span><span data-icon="info"></span><span id="map-note">Ground projection · Schematic map</span></span>
+          <button type="button" id="points-button" aria-controls="points" aria-expanded="false"><span data-icon="flag"></span> <span id="points-count"></span> <span data-icon="chevron-up"></span></button>
+        </div>
+        <div id="points" class="points" hidden></div>
+        <div class="map-downloads">
+          <button id="load-place-map" type="button" title="Fetch OpenStreetMap streets and landmarks for this area"><span data-icon="map"></span><span id="load-map-label">Load map</span></button>
+          <button id="download-place-map" type="button" hidden><span data-icon="download"></span> Download GeoJSON</button>
+          <span id="load-map-status" role="status"></span>
+          <a id="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+        </div>
+      </section>
+
+      <section class="panel timeline" aria-labelledby="timeline-title">
+        <div class="timeline-header">
+          <div class="timeline-heading"><div class="panel-title"><span data-icon="chart"></span><h2 id="timeline-title">Daily altitude</h2></div><p id="timeline-date"></p></div>
+          <div class="walk-controls" role="group" aria-label="Path animation">
+            <button id="walk-toggle" class="walk-toggle" type="button" title="One second of animation represents one minute of travel"><span data-icon="play"></span><span data-icon="pause" hidden></span><span id="walk-action">Play trip</span></button>
+            <button id="walk-reset" class="walk-reset" type="button" title="Return to the starting location" aria-label="Return to the starting location" data-icon="rewind"></button>
+            <span id="trip-progress"></span>
+          </div>
+          <div class="readouts">
+            <div><span>AZIMUTH</span><strong id="azimuth">—</strong></div>
+            <div><span>ALTITUDE</span><strong id="altitude">—</strong></div>
+            <div><span>LOCAL TIME</span><strong id="local-time">—</strong></div>
+          </div>
+        </div>
+        <div class="chart">
+          <canvas id="chart" aria-hidden="true"></canvas>
+          <input type="range" id="scrubber" min="0" step="1" aria-label="Time along daily altitude chart">
+        </div>
+      </section>
+    </div>
+    <footer class="footer"><span>All calculations run on this device.</span><span id="timezone"></span></footer>
+  </main>
+  <dialog id="world-dialog" class="world-dialog" aria-labelledby="world-title">
+    <div class="panel-header">
+      <div class="panel-title"><span data-icon="globe"></span><h2 id="world-title">Pick a location</h2></div>
+      <form method="dialog"><button class="world-close" type="submit" aria-label="Close world map" data-icon="close"></button></form>
+    </div>
+    <p id="world-help">Click the map to set your location, or use the arrow keys and Enter.</p>
+    <canvas id="world-map" tabindex="0" aria-label="World map location picker" aria-describedby="world-help"></canvas>
+    <div class="world-footer"><span id="world-point" aria-live="polite"></span><span>Natural Earth · 1:50 million</span></div>
+  </dialog>
+</body>
+</html>
