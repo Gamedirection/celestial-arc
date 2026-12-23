@@ -110,10 +110,11 @@ h2 [data-icon],.panel-title>[data-icon]{color:#b5a5e8}
 .map-footer button{border:0;background:none;padding:2px;color:#9dd3c4;white-space:nowrap}
 .map-footer button[aria-expanded="true"] [data-icon="chevron-up"]{transform:rotate(180deg)}
 .map-downloads{display:flex;flex-wrap:wrap;align-items:center;gap:6px 11px;padding:7px 15px;border-top:1px solid var(--border);color:var(--muted);font-size:10px}
-.map-downloads button{display:flex;align-items:center;gap:5px;border:0;background:transparent;padding:2px 0;color:#cfc0f2;font-size:11px}
+.map-downloads button,.map-downloads .map-download{display:flex;align-items:center;gap:5px;border:0;background:transparent;padding:2px 0;color:#cfc0f2;font-size:11px}
 .map-downloads button:hover,.map-downloads a:hover{color:var(--accent)}
 .map-downloads .icon{width:13px;height:13px}
 .map-downloads a{margin-left:auto;color:var(--muted)}
+.map-downloads .map-download{margin-left:0;text-decoration:none}
 .points{position:absolute;right:10px;bottom:70px;z-index:1;width:min(275px,calc(100% - 20px));max-height:260px;overflow:auto;border:1px solid #3a354b;border-radius:8px;background:#191724;box-shadow:0 5px 21px #090810b0;padding:5px}
 .points p{margin:9px;color:var(--muted);font-size:12px}
 .points button{display:flex;justify-content:space-between;gap:10px;width:100%;border:0;background:none;padding:8px 9px;border-radius:5px;text-align:left;font-size:12px}

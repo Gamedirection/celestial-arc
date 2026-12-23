@@ -377,6 +377,7 @@ function activateLocation(location, mapDetails) {
   const mapCity = mapDetails?.city ?? null;
   if (mapCity !== city) network = mapCity ? streetNetwork(mapCity) : null;
   city = mapCity;
+  byId('download-cleveland-map').hidden = city !== cities.cleveland;
   origin = mapDetails?.origin ?? [0, 0];
   viewCenter = mapDetails?.center ?? origin;
   [camera.x, camera.y] = viewCenter;

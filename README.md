@@ -21,6 +21,8 @@ Open <http://localhost:8090>. To serve the app without Docker, run `python3 -m h
 
 San Francisco, New York, Los Angeles, and Cleveland have bundled schematic streets and landmarks. **Road snap** routes toward the departure bearing through the connected street graph where coverage permits. **Load map** fetches OpenStreetMap street and landmark data within about 3 km of the current area and saves it in the browser when offline storage is available. **Download GeoJSON** exports that data. Worldwide regional context uses [Natural Earth 1:50 million land polygons](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-land/).
 
+Select **Cleveland, OH**, then **Download Cleveland map** to save the bundled schematic map as GeoJSON. The file is included in the offline cache.
+
 The planet layer applies a simple altitude and twilight filter. Polaris and the bundled constellation figures show directions above the horizon. The local calculations use [Paul Schlyter's orbital-elements model](https://www.stjarnhimlen.se/comp/ppcomp.html). Celestial positions and the bundled street maps are approximate.
 
 ## Screenshots

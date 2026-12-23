@@ -1,7 +1,9 @@
-const cacheName = 'celestial-arc-v9';
+const cacheName = 'celestial-arc-v10';
+const appPath = new URL(self.registration.scope).pathname;
 const files = [
   './', './index.html', './styles.css', './app.js', './icons.js', './map.js',
   './world.js', './place-map.js', './assets/world-land.json', './astronomy.js', './geography.js', './assets/orbit.svg', './assets/dm-sans.woff2',
+  './cleveland-map.geojson',
 ];
 
 self.addEventListener('install', event => {
@@ -15,9 +17,10 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
   event.respondWith(caches.open(cacheName).then(async cache => {
-    if (event.request.mode === 'navigate') {
+    if (event.request.mode === 'navigate' && (url.pathname === appPath || url.pathname === appPath + 'index.html')) {
       return await cache.match('./index.html') || fetch(event.request);
     }
     return await cache.match(event.request) || fetch(event.request);
