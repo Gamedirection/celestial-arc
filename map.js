@@ -85,7 +85,7 @@ function drawWalker(ctx, x, y, stride, facing) {
 
 export function renderMap(canvas, model, camera) {
   const { ctx, width, height } = canvasContext(canvas);
-  const { city, worldLand, worldLakes, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets } = model;
+  const { city, worldLand, worldLakes, usaBorders, usaRoads, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets } = model;
   const scale = baseScale(width, height, range) * camera.zoom;
   const screen = ([x, y]) => [width / 2 + (x - camera.x) * scale, height / 2 - (y - camera.y) * scale];
   const path = (points, close = false) => {
@@ -121,6 +121,13 @@ export function renderMap(canvas, model, camera) {
     ctx.lineWidth = 1.2;
     ctx.strokeStyle = '#484560';
     ctx.stroke();
+  }
+  if (usaBorders?.length) {
+    lines(usaBorders.flatMap(polygon => polygon.map(ring => ring.map(([x, y]) => [x + origin[0], y + origin[1]]))), '#62617d', .9);
+  }
+  if (usaRoads?.length) {
+    const highways = usaRoads.filter(road => road.rank <= (scale < 3 ? 4 : 8));
+    lines(highways.map(road => road.points.map(([x, y]) => [x + origin[0], y + origin[1]])), '#746275', .9);
   }
   for (const land of city?.land ?? []) {
     ctx.beginPath();

@@ -39,7 +39,10 @@
           <div class="field">
             <label for="city">Starting location</label>
             <div class="input-wrap"><span data-icon="map-pin"></span><select id="city"></select><span class="chevron" data-icon="chevron-down"></span></div>
-            <button class="world-picker" id="open-world" type="button" aria-haspopup="dialog"><span data-icon="globe"></span> Pick on world map</button>
+            <div class="map-pickers" role="group" aria-label="Pick a starting location on a map">
+              <button class="world-picker" id="open-usa" type="button" aria-haspopup="dialog"><span data-icon="map"></span> U.S. map</button>
+              <button class="world-picker" id="open-world" type="button" aria-haspopup="dialog"><span data-icon="globe"></span> World map</button>
+            </div>
           </div>
           <form id="custom-location" class="custom-location" hidden>
             <div class="coordinate-fields">
@@ -158,11 +161,15 @@
   <dialog id="world-dialog" class="world-dialog" aria-labelledby="world-title">
     <div class="panel-header">
       <div class="panel-title"><span data-icon="globe"></span><h2 id="world-title">Pick a location</h2></div>
-      <form method="dialog"><button class="world-close" type="submit" aria-label="Close world map" data-icon="close"></button></form>
+      <form method="dialog"><button class="world-close" type="submit" aria-label="Close location map" data-icon="close"></button></form>
     </div>
     <p id="world-help">Click the map to set your location, or use the arrow keys and Enter.</p>
-    <canvas id="world-map" tabindex="0" aria-label="World map location picker" aria-describedby="world-help"></canvas>
-    <div class="world-footer"><span id="world-point" aria-live="polite"></span><span>Natural Earth · 1:50 million</span></div>
+    <div class="world-region" id="usa-region-field" hidden>
+      <label for="usa-region">Region</label>
+      <div class="input-wrap"><select id="usa-region"><option value="all">All U.S.</option><option value="mainland">Lower 48 and D.C.</option><option value="alaska">Alaska</option><option value="hawaii">Hawaii</option><option value="caribbean">Puerto Rico and U.S. Virgin Islands</option></select><span class="chevron" data-icon="chevron-down"></span></div>
+    </div>
+    <canvas id="world-map" tabindex="0" aria-label="Map location picker" aria-describedby="world-help"></canvas>
+    <div class="world-footer"><span id="world-point" aria-live="polite"></span><span id="world-source">Natural Earth · 1:50 million</span></div>
   </dialog>
 </body>
 </html>

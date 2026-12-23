@@ -6,6 +6,7 @@ import {
 } from './geography.js';
 import { fitMapCamera, projectSky, renderMap, renderChart } from './map.js';
 import { loadWorld, localLand, renderWorld, worldPoint } from './world.js';
+import { loadUSA, moveUSACursor, regionalUSARoads, renderUSA, usaCursor, usaPoint } from './usa.js';
 import { downloadPlaceMap, loadPlaceMap, placeMapArea, savedPlaceMap } from './place-map.js';
 
 const byId = id => document.getElementById(id);
@@ -24,6 +25,7 @@ const customZone = byId('custom-zone');
 const locationStatus = byId('location-status');
 const worldDialog = byId('world-dialog');
 const worldCanvas = byId('world-map');
+const usaRegion = byId('usa-region');
 const walkButton = byId('walk-toggle');
 const skyButton = byId('sky-toggle');
 const playbackSpeed = byId('playback-speed');
@@ -73,6 +75,11 @@ let selected = null;
 let world = null;
 let worldLand = null;
 let worldLakes = null;
+let usa = null;
+let usaBorders = null;
+let usaRoads = null;
+let usaUnavailable = false;
+let pickerView = 'world';
 let worldUnavailable = false;
 let worldCursor;
 let cachedWorldArea;
@@ -95,7 +102,7 @@ const formatMiles = kilometers => new Intl.NumberFormat('en-US', { maximumFracti
 
 function redrawMap() {
   mapResult = renderMap(map, {
-    city, worldLand, worldLakes, origin, network,
+    city, worldLand, worldLakes, usaBorders, usaRoads, origin, network,
     samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range,
     skyRange: Math.max(minimumSkyRange, range),
     detailStreets: detailMap?.streets,
@@ -533,16 +540,19 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function refreshWorldLand() {
-  if (world && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
-    const extent = Math.min(10000, Math.max(100, range * 4));
-    worldLand = localLand(world.land, observation, extent);
-    worldLakes = localLand(world.lakes, observation, extent);
+  if ((world || usa) && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
+    const extent = Math.min(10000, Math.max(600, range * 4));
+    worldLand = world ? localLand(world.land, observation, extent) : null;
+    worldLakes = world ? localLand(world.lakes, observation, extent) : null;
+    usaBorders = usa ? localLand(usa.states.flatMap(([, polygons]) => polygons), observation, extent) : null;
+    usaRoads = usa ? regionalUSARoads(usa.roads, observation, extent) : null;
     cachedWorldArea = observation;
     cachedWorldRange = range;
   }
   byId('map-note').textContent = city
     ? world ? 'Schematic streets · Natural Earth regional map' : 'Ground projection · Schematic map'
-    : world ? 'Natural Earth · 1:50 million · Regional detail'
+    : usaRoads?.length ? 'Regional highways · Natural Earth · U.S. Census boundaries'
+      : world ? 'Natural Earth · 1:50 million · Regional detail'
       : worldUnavailable ? 'Coordinate grid · World map unavailable' : 'Loading regional map…';
 }
 
@@ -607,7 +617,14 @@ downloadMapButton.addEventListener('click', () => {
 
 function drawWorldPicker() {
   if (!worldDialog.open) return;
-  renderWorld(worldCanvas, world?.land ?? [], worldPlaces, worldCursor, world?.lakes);
+  if (pickerView === 'usa') {
+    renderUSA(worldCanvas, { states: usa?.states ?? [], roads: usa?.roads, places: worldPlaces, cursor: worldCursor, lakes: world?.lakes, region: usaRegion.value });
+    byId('world-source').textContent = usa ? 'U.S. Census Bureau boundaries · Natural Earth highways and lakes'
+      : usaUnavailable ? 'U.S. map data unavailable' : 'Loading U.S. map…';
+  } else {
+    renderWorld(worldCanvas, world?.land ?? [], worldPlaces, worldCursor, world?.lakes);
+    byId('world-source').textContent = 'Natural Earth · 1:50 million';
+  }
   byId('world-point').textContent = [
     formatCoordinate(worldCursor.lat, 'N', 'S'),
     formatCoordinate(worldCursor.lon, 'E', 'W'),
@@ -624,24 +641,41 @@ function chooseWorldPoint({ lat, lon }) {
   worldDialog.close();
 }
 
-byId('open-world').addEventListener('click', () => {
+function openLocationPicker(view) {
   if (tripPlaying || dayPlaying) { setPlayback(false, false); redrawMap(); }
+  pickerView = view;
+  byId('usa-region-field').hidden = view !== 'usa';
+  worldCanvas.dataset.region = view;
+  byId('world-title').textContent = view === 'usa' ? 'Pick a U.S. location' : 'Pick a world location';
   worldCursor = { lat: observation.lat, lon: observation.lon };
+  if (view === 'usa') worldCursor = usaCursor(worldCursor, usaRegion.value);
   worldDialog.showModal();
   worldCanvas.focus();
+  drawWorldPicker();
+}
+byId('open-usa').addEventListener('click', () => openLocationPicker('usa'));
+byId('open-world').addEventListener('click', () => openLocationPicker('world'));
+usaRegion.addEventListener('change', () => {
+  worldCursor = usaCursor(worldCursor, usaRegion.value);
   drawWorldPicker();
 });
 worldCanvas.addEventListener('click', event => {
   const { left, top, width, height } = worldCanvas.getBoundingClientRect();
-  chooseWorldPoint(worldPoint(event.clientX - left, event.clientY - top, width, height));
+  const x = event.clientX - left, y = event.clientY - top;
+  const point = pickerView === 'usa' ? usaPoint(x, y, width, height, usaRegion.value) : worldPoint(x, y, width, height);
+  if (point) chooseWorldPoint(point);
 });
 worldCanvas.addEventListener('keydown', event => {
   const moves = { ArrowLeft: [0,-1], ArrowRight: [0,1], ArrowUp: [1,0], ArrowDown: [-1,0] };
   if (moves[event.key]) {
     const [dy, dx] = moves[event.key];
     const step = event.shiftKey ? 10 : 1;
-    worldCursor.lat = Math.max(-90, Math.min(90, worldCursor.lat + dy * step));
-    worldCursor.lon = ((worldCursor.lon + dx * step + 540) % 360) - 180;
+    if (pickerView === 'usa') {
+      worldCursor = moveUSACursor(worldCursor, dy * step, dx * step, usaRegion.value);
+    } else {
+      worldCursor.lat = Math.max(-90, Math.min(90, worldCursor.lat + dy * step));
+      worldCursor.lon = ((worldCursor.lon + dx * step + 540) % 360) - 180;
+    }
     drawWorldPicker();
   } else if (event.key === 'Enter' || event.key === ' ') {
     chooseWorldPoint(worldCursor);
@@ -675,7 +709,7 @@ document.addEventListener('keydown', event => {
 });
 
 function zoom(factor, x = 0, y = 0) {
-  const next = Math.max(.55, Math.min(4.5, camera.zoom * factor));
+  const next = Math.max(.16, Math.min(4.5, camera.zoom * factor));
   const shift = (1 - camera.zoom / next) / mapResult.scale;
   camera.x += x * shift;
   camera.y -= y * shift;
@@ -700,7 +734,7 @@ map.addEventListener('pointermove', event => {
   if (!dragging.moved && Math.hypot(dx, dy) < 4) return;
   dragging.moved = true;
   map.classList.add('dragging');
-  const limit = Math.max(15, range * 2.5);
+  const limit = Math.max(150, range * 2.5);
   camera.x = Math.max(-limit, Math.min(limit, dragging.x - dx / mapResult.scale));
   camera.y = Math.max(-limit, Math.min(limit, dragging.y + dy / mapResult.scale));
   redrawMap();
@@ -726,7 +760,7 @@ map.addEventListener('keydown', event => {
   const movements = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,1], ArrowDown: [0,-1] };
   if (movements[event.key]) {
     const [x,y] = movements[event.key];
-    const limit = Math.max(15, range * 2.5);
+    const limit = Math.max(150, range * 2.5);
     camera.x = Math.max(-limit, Math.min(limit, camera.x + x * 45 / mapResult.scale));
     camera.y = Math.max(-limit, Math.min(limit, camera.y + y * 45 / mapResult.scale));
     redrawMap();
@@ -745,6 +779,7 @@ resizeObserver.observe(chart);
 new ResizeObserver(drawWorldPicker).observe(worldCanvas);
 loadWorld().then(data => {
   world = data;
+  cachedWorldArea = null;
   refreshWorldLand();
   redrawMap();
   drawWorldPicker();
@@ -752,6 +787,17 @@ loadWorld().then(data => {
   worldUnavailable = true;
   refreshWorldLand();
   console.warn('World map unavailable:', error);
+});
+loadUSA().then(data => {
+  usa = data;
+  cachedWorldArea = null;
+  refreshWorldLand();
+  redrawMap();
+  drawWorldPicker();
+}).catch(error => {
+  usaUnavailable = true;
+  drawWorldPicker();
+  console.warn('U.S. map unavailable:', error);
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(error => {
   document.querySelector('.offline').textContent = 'Local calculations';
