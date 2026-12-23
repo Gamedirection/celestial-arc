@@ -83,6 +83,11 @@
             <label for="trip-bearing">Direction</label>
             <div class="input-wrap"><select id="trip-bearing"><option value="follow">Follow Sun or Moon</option><option value="fixed">Fixed departure bearing</option><option id="pinned-direction" value="pin" hidden disabled>Pinned destination</option></select><span class="chevron" data-icon="chevron-down"></span></div>
           </div>
+          <div class="field" id="fixed-bearing-field" hidden>
+            <label for="fixed-bearing">Bearing (° clockwise from north)</label>
+            <div class="input-wrap"><input id="fixed-bearing" type="number" inputmode="decimal" min="0" max="360" step="any" aria-describedby="fixed-bearing-hint" disabled></div>
+            <p id="fixed-bearing-hint" class="location-status">Leave blank to use the Sun or Moon’s departure bearing.</p>
+          </div>
           <div class="segmented" role="group" aria-label="Routing mode">
             <button type="button" data-route="direct" aria-pressed="true"><span data-icon="arrow-up-right"></span> Direct</button>
             <button type="button" data-route="roads" aria-pressed="false" title="Route toward the departure bearing on bundled streets"><span data-icon="route"></span> Road snap</button>

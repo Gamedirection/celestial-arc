@@ -32,6 +32,7 @@ const playbackSpeed = byId('playback-speed');
 const speedInput = byId('travel-speed');
 const durationInput = byId('travel-time');
 const bearingInput = byId('trip-bearing');
+const fixedBearingInput = byId('fixed-bearing');
 const windowInput = byId('trip-window');
 const loadMapButton = byId('load-place-map');
 const loadMapStatus = byId('load-map-status');
@@ -71,6 +72,7 @@ let range = speed * kilometersPerMile;
 let eventWindow = null;
 let tripDurationMs = duration * 60000;
 let manualDeparture = timeInput.value;
+let manualBearing = null;
 let trip = null;
 let nearby = [];
 let selected = null;
@@ -250,9 +252,15 @@ function updateTime(value, fit = false) {
   departureInstant = eventWindow?.start ?? minutesToDate(minute).getTime();
   updateSky(departureInstant);
   const pinned = destinationPin && bearingInput.value === 'pin';
+  const fixed = bearingInput.value === 'fixed';
+  if (fixed && fixedBearingInput.validity.valid) {
+    manualBearing = fixedBearingInput.value === '' ? null : fixedBearingInput.valueAsNumber % 360;
+  }
+  fixedBearingInput.placeholder = current.azimuth.toFixed(1);
   const [east, north] = pinned ? geographicOffset(observation, destinationPin.lat, destinationPin.lon) : [0, 0];
   const pinDistance = Math.hypot(east, north);
-  const heading = pinned ? (Math.atan2(east, north) * 180 / Math.PI + 360) % 360 : current.azimuth;
+  const heading = pinned ? (Math.atan2(east, north) * 180 / Math.PI + 360) % 360
+    : fixed ? manualBearing ?? current.azimuth : current.azimuth;
   const unavailableWindow = windowInput.value !== 'duration' && !eventWindow;
   const follow = bearingInput.value === 'follow';
   const coincidentPin = pinned && pinDistance < .001;
@@ -273,10 +281,11 @@ function updateTime(value, fit = false) {
   const endpoint = trip?.destination ?? destinationAt(observation, heading, trip?.length ?? range);
   const expectedDistance = pinned ? Math.min(pinDistance, range) : range;
   const summary = byId('trip-summary');
+  const headingLabel = fixed && manualBearing !== null ? String(Math.round(heading * 100) / 100) : String(Math.round(heading) % 360);
   summary.textContent = trip
     ? (route === 'roads' && expectedDistance - trip.length > .16
       ? formatMiles(trip.length) + ' of ' + formatMiles(expectedDistance) + ' · Nearest reachable street'
-      : formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) +
+      : formatMiles(trip.length) + ' · ' + headingLabel + '° ' + compassPoint(heading) +
         (pinned ? ' toward pin' : follow ? ' at departure' : ''))
     : unavailableWindow ? (windowInput.value === 'moonlight' ? 'Moonrise-to-moonset' : 'Dawn-to-dusk') + ' is unavailable on this date. Choose a duration.'
       : coincidentPin ? 'Pin a destination away from the start.'
@@ -365,6 +374,9 @@ function inputMinute() {
 function rebuild() {
   if (tripPlaying || dayPlaying) setPlayback(false, false);
   walker = null;
+  const fixed = bearingInput.value === 'fixed';
+  byId('fixed-bearing-field').hidden = !fixed;
+  fixedBearingInput.disabled = !fixed;
   if (speedInput.validity.valid) speed = speedInput.valueAsNumber;
   if (!durationInput.disabled && durationInput.validity.valid) duration = durationInput.valueAsNumber;
   if (dateInput.validity.valid) lastDate = dateInput.value;
@@ -488,6 +500,10 @@ bearingInput.addEventListener('change', () => {
   }
   rebuild();
 });
+fixedBearingInput.addEventListener('input', () => {
+  if (fixedBearingInput.validity.valid) updateTime(minute, true);
+});
+fixedBearingInput.addEventListener('change', () => fixedBearingInput.reportValidity());
 for (const input of [speedInput, durationInput]) {
   input.addEventListener('change', () => {
     if (!input.reportValidity()) return;
