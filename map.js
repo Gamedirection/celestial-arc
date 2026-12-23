@@ -206,9 +206,21 @@ export function renderMap(canvas, model, camera) {
   lines(lit, '#ff9b7435', 8);
   lines(lit, accent, 2.35);
   if (trip) {
-    lines([trip.points], '#93ddc840', 7);
-    lines([trip.points], '#91d5c4', 2.25);
-    circle(ctx, ...screen(trip.points.at(-1)), 4.5, '#222738', '#91d5c4', 1.6);
+    lines([trip.points], '#a39ab082', 1.3, [4, 5]);
+    if (walker?.traveled > 0) {
+      const traveled = [trip.points[0]];
+      let distanceToVertex = 0;
+      for (const [index, length] of trip.lengths.entries()) {
+        distanceToVertex += length;
+        if (distanceToVertex >= walker.traveled) break;
+        traveled.push(trip.points[index + 1]);
+      }
+      traveled.push(walker.point);
+      lines([traveled], '#93ddc840', 7);
+      lines([traveled], '#91d5c4', 2.25);
+    }
+    const finished = walker?.traveled >= trip.length;
+    circle(ctx, ...screen(trip.points.at(-1)), 4.5, '#222738', finished ? '#91d5c4' : '#a39ab0', 1.6);
   }
 
   function tag(text, x, y, color, background, border) {
