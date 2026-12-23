@@ -29,11 +29,13 @@ function asGeoJSON(payload, area) {
   const features = [];
   for (const entry of payload.elements) {
     if (entry.type === 'way' && Array.isArray(entry.geometry)) {
-      const points = entry.geometry.filter(point => Number.isFinite(point?.lat) && Number.isFinite(point?.lon));
+      const points = entry.geometry;
+      if (!points.every(point => Number.isFinite(point?.lat) && Number.isFinite(point?.lon))) continue;
       if (points.length < 2) continue;
+      const tags = entry.tags ?? {};
       features.push({
         type: 'Feature',
-        properties: { name: entry.tags?.name, highway: entry.tags?.highway },
+        properties: { name: tags.name, highway: tags.highway, foot: tags.foot, access: tags.access, motorroad: tags.motorroad, nodeIds: entry.nodes },
         geometry: { type: 'LineString', coordinates: points.map(({ lon, lat }) => [lon, lat]) },
       });
     }
@@ -50,7 +52,7 @@ function asGeoJSON(payload, area) {
 
 export async function loadPlaceMap(area) {
   const radius = 'around:3000,' + area.key;
-  const query = '[out:json][timeout:20];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|pedestrian|cycleway|path)$"](' + radius +
+  const query = '[out:json][timeout:20];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|pedestrian|footway|steps|track|cycleway|path)$"](' + radius +
     ');node["tourism"~"^(attraction|museum|viewpoint|artwork|gallery)$"]["name"](' + radius +
     ');node["historic"~"^(monument|memorial)$"]["name"](' + radius + '););out geom;';
   const url = new URL('https://overpass.private.coffee/api/interpreter');

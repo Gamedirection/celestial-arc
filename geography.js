@@ -211,6 +211,39 @@ export function streetNetwork(city) {
   return { streets, nodes };
 }
 
+export function downloadedStreetNetwork(ways) {
+  const nodes = [];
+  const byId = new Map();
+  function getNode(id, point) {
+    if (!byId.has(id)) {
+      const node = { point, links: [], index: nodes.length };
+      byId.set(id, node);
+      nodes.push(node);
+    }
+    return byId.get(id);
+  }
+  for (const { points, properties } of ways) {
+    const { highway, foot, access, motorroad, nodeIds } = properties;
+    if (!highway || ['motorway', 'motorway_link'].includes(highway) || motorroad === 'yes') continue;
+    const privateAccess = ['no', 'private', 'customers'].includes(foot || access);
+    if (privateAccess || (highway === 'cycleway' && !['yes', 'designated', 'permissive'].includes(foot))) continue;
+    if (nodeIds?.length !== points.length || !nodeIds.every(Number.isSafeInteger)) continue;
+    let previous;
+    for (const [i, point] of points.entries()) {
+      const current = getNode(nodeIds[i], point);
+      if (previous && current !== previous) {
+        const length = distance(previous.point, current.point);
+        if (length > 0) {
+          previous.links.push([current, length]);
+          current.links.push([previous, length]);
+        }
+      }
+      previous = current;
+    }
+  }
+  return nodes.some(node => node.links.length) ? { nodes } : null;
+}
+
 function distanceAlong(point, start, end, length) {
   const east = end[0] - start[0], north = end[1] - start[1];
   return Math.max(0, Math.min(length, ((point[0] - start[0]) * east + (point[1] - start[1]) * north) / length));
@@ -327,9 +360,10 @@ export function geographicOffset(location, lat, lon) {
   return [east * scale, north * scale];
 }
 
-export function walkingPath(origin, heading, kilometers, network = null) {
+export function walkingPath(origin, heading, kilometers, network = null, targetDistance = kilometers) {
   const radians = heading * radiansPerDegree;
-  const destination = [origin[0] + kilometers * Math.sin(radians), origin[1] + kilometers * Math.cos(radians)];
+  const distanceToTarget = network ? targetDistance : Math.min(kilometers, targetDistance);
+  const destination = [origin[0] + distanceToTarget * Math.sin(radians), origin[1] + distanceToTarget * Math.cos(radians)];
   const points = network ? roadPoints(origin, destination, kilometers, network) : [origin, destination];
   if (!points) return null;
   const lengths = [];

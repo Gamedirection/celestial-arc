@@ -1,12 +1,12 @@
 import './icons.js';
 import { position, fixedStar, localDay, localDate, civilDaylight, moonVisibility, planets, polaris, constellations } from './astronomy.js';
 import {
-  cities, majorCities, nearbyCityMap, streetNetwork, nearbyPoints, walkingPath, trackingPath, pointAlongWalk,
+  cities, majorCities, nearbyCityMap, streetNetwork, downloadedStreetNetwork, nearbyPoints, walkingPath, trackingPath, pointAlongWalk,
   kilometersPerMile, destinationAt, geographicOffset,
 } from './geography.js';
 import { fitMapCamera, projectSky, renderMap, renderChart } from './map.js';
-import { loadWorld, localLand, renderWorld, worldPoint } from './world.js';
-import { loadUSA, moveUSACursor, regionalUSARoads, renderUSA, usaCursor, usaPoint } from './usa.js';
+import { loadWorld, localLand, localLines, renderWorld, worldPoint } from './world.js';
+import { loadUSA, moveUSACursor, renderUSA, usaCursor, usaPoint } from './usa.js';
 import { downloadPlaceMap, loadPlaceMap, placeMapArea, savedPlaceMap } from './place-map.js';
 
 const byId = id => document.getElementById(id);
@@ -77,9 +77,10 @@ let selected = null;
 let world = null;
 let worldLand = null;
 let worldLakes = null;
+let worldBorders = null;
 let usa = null;
 let usaBorders = null;
-let usaRoads = null;
+let regionalRoads = null;
 let usaUnavailable = false;
 let pickerView = 'world';
 let worldUnavailable = false;
@@ -87,6 +88,8 @@ let worldCursor;
 let cachedWorldArea;
 let cachedWorldRange;
 let detailMap = null;
+let pinMode = null;
+let destinationPin = null;
 let detailArea;
 const pendingMaps = new Set();
 let walker = null;
@@ -101,12 +104,16 @@ const compassPoint = azimuth => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','
 const groundPoint = sky => projectSky(sky, Math.max(minimumSkyRange, range)).map((value, axis) => value + origin[axis]);
 const formatCoordinate = (value, positive, negative) => Math.abs(value).toFixed(4) + '°' + (value === 0 ? '' : ' ' + (value > 0 ? positive : negative));
 const formatMiles = kilometers => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(kilometers / kilometersPerMile) + ' mi';
+const viewRange = () => Math.max(range, destinationPin ? Math.hypot(...geographicOffset(observation, destinationPin.lat, destinationPin.lon)) : 0);
+const roadNetwork = () => detailMap?.network ?? network;
+const mapOffset = point => geographicOffset(observation, point.lat, point.lon).map((value, axis) => value + origin[axis]);
 
 function redrawMap() {
   mapResult = renderMap(map, {
-    city, worldLand, worldLakes, usaBorders, usaRoads, origin, network,
-    samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range,
+    city, worldLand, worldLakes, worldBorders, usaBorders, regionalRoads, origin, network,
+    samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range: viewRange(),
     skyRange: Math.max(minimumSkyRange, range),
+    pin: destinationPin ? mapOffset(destinationPin) : null, pinMode,
     detailStreets: detailMap?.streets,
   }, camera);
   const estimated = 75 / (mapResult.scale * kilometersPerMile);
@@ -141,7 +148,8 @@ function skyLayers() {
   }
   const hasLayers = ['planets', 'polaris', 'constellations'].some(id => byId(id).checked);
   let mode = route === 'roads' ? (trip ? 'Road-snapped trip' : 'No road route in this range')
-    : bearingInput.value === 'follow' ? 'Following ' + target : 'Fixed bearing';
+    : bearingInput.value === 'pin' ? 'Toward pinned destination'
+      : bearingInput.value === 'follow' ? 'Following ' + target : 'Fixed bearing';
   if ((route === 'direct' || trip) && hasLayers && !overlays.some(layer => layer.items.length)) mode += ' · Sky layers empty';
   byId('map-mode').textContent = mode;
   return overlays;
@@ -241,26 +249,38 @@ function updateTime(value, fit = false) {
   minute = eventWindow ? (eventWindow.start - day.start) / 60000 : Math.max(0, Math.min(day.minutes - 1, value));
   departureInstant = eventWindow?.start ?? minutesToDate(minute).getTime();
   updateSky(departureInstant);
-  const heading = current.azimuth;
+  const pinned = destinationPin && bearingInput.value === 'pin';
+  const [east, north] = pinned ? geographicOffset(observation, destinationPin.lat, destinationPin.lon) : [0, 0];
+  const pinDistance = Math.hypot(east, north);
+  const heading = pinned ? (Math.atan2(east, north) * 180 / Math.PI + 360) % 360 : current.azimuth;
   const unavailableWindow = windowInput.value !== 'duration' && !eventWindow;
   const follow = bearingInput.value === 'follow';
-  if (unavailableWindow) trip = null;
+  const coincidentPin = pinned && pinDistance < .001;
+  if (unavailableWindow || coincidentPin) trip = null;
   else if (follow) {
     trip = trackingPath(origin, observation, speed * kilometersPerMile, departureInstant, tripDurationMs,
       (instant, location) => position(target, new Date(instant), location).azimuth);
   } else {
-    trip = walkingPath(origin, heading, range, route === 'roads' ? network : null);
+    if (route === 'roads') {
+      const streets = roadNetwork();
+      trip = streets ? walkingPath(origin, heading, range, streets, pinned ? pinDistance : range) : null;
+    } else {
+      trip = walkingPath(origin, heading, range, null, pinned ? pinDistance : range);
+    }
   }
   walkButton.disabled = !trip;
   byId('walk-reset').disabled = !trip;
-  const endpoint = trip?.destination ?? destinationAt(observation, heading, range);
+  const endpoint = trip?.destination ?? destinationAt(observation, heading, trip?.length ?? range);
+  const expectedDistance = pinned ? Math.min(pinDistance, range) : range;
   const summary = byId('trip-summary');
   summary.textContent = trip
-    ? (route === 'roads' && range - trip.length > .16
-      ? formatMiles(trip.length) + ' of ' + formatMiles(range) + ' · Nearest reachable street'
-      : formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) + (follow ? ' at departure' : ''))
+    ? (route === 'roads' && expectedDistance - trip.length > .16
+      ? formatMiles(trip.length) + ' of ' + formatMiles(expectedDistance) + ' · Nearest reachable street'
+      : formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) +
+        (pinned ? ' toward pin' : follow ? ' at departure' : ''))
     : unavailableWindow ? (windowInput.value === 'moonlight' ? 'Moonrise-to-moonset' : 'Dawn-to-dusk') + ' is unavailable on this date. Choose a duration.'
-      : 'No reachable street from this starting point. Choose a nearby street or use Direct.';
+      : coincidentPin ? 'Pin a destination away from the start.'
+        : 'No reachable street from this starting point. Choose a nearby street or use Direct.';
   summary.title = trip && route === 'direct'
     ? 'Destination: ' + formatCoordinate(endpoint.lat, 'N', 'S') + ', ' + formatCoordinate(endpoint.lon, 'E', 'W')
     : '';
@@ -386,7 +406,8 @@ function fitPlan() {
   const { width, height } = map.getBoundingClientRect();
   if (width > 0 && height > 0) {
     const points = [origin, ...samples.map(sample => sample.point), ...(trip?.points ?? [])];
-    Object.assign(camera, fitMapCamera(width, height, range, points));
+    if (destinationPin) points.push(mapOffset(destinationPin));
+    Object.assign(camera, fitMapCamera(width, height, viewRange(), points));
   }
   selected = null;
 }
@@ -409,9 +430,7 @@ function activateLocation(location, mapDetails) {
   roadButton.disabled = !city;
   byId('landmarks').disabled = !city;
   if (!city && route === 'roads') {
-    route = 'direct';
-    roadButton.setAttribute('aria-pressed', false);
-    document.querySelector('[data-route="direct"]').setAttribute('aria-pressed', true);
+    selectRoute('direct');
   }
   rebuild();
   restorePlaceMap();
@@ -463,10 +482,9 @@ windowInput.addEventListener('change', () => {
   rebuild();
 });
 bearingInput.addEventListener('change', () => {
+  if (bearingInput.value !== 'pin') setDestinationPin(null);
   if (bearingInput.value === 'follow' && route === 'roads') {
-    route = 'direct';
-    document.querySelector('[data-route="roads"]').setAttribute('aria-pressed', false);
-    document.querySelector('[data-route="direct"]').setAttribute('aria-pressed', true);
+    selectRoute('direct');
   }
   rebuild();
 });
@@ -540,32 +558,40 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function refreshWorldLand() {
-  if ((world || usa) && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
-    const extent = Math.min(10000, Math.max(600, range * 4));
+  const coverage = viewRange();
+  if ((world || usa) && (cachedWorldArea !== observation || cachedWorldRange !== coverage)) {
+    const extent = Math.min(10000, Math.max(600, coverage * 4));
     worldLand = world ? localLand(world.land, observation, extent) : null;
     worldLakes = world ? localLand(world.lakes, observation, extent) : null;
+    worldBorders = world ? localLines(world.borders, observation, extent) : null;
     usaBorders = usa ? localLand(usa.states.flatMap(([, polygons]) => polygons), observation, extent) : null;
-    usaRoads = usa ? regionalUSARoads(usa.roads, observation, extent) : null;
+    regionalRoads = localLines([...(world?.roads ?? []), ...(usa?.roads ?? [])], observation, extent);
     cachedWorldArea = observation;
-    cachedWorldRange = range;
+    cachedWorldRange = coverage;
   }
   byId('map-note').textContent = city
     ? world ? 'Schematic streets · Natural Earth regional map' : 'Ground projection · Schematic map'
-    : usaRoads?.length ? 'Regional highways · Natural Earth · U.S. Census boundaries'
-      : world ? 'Natural Earth · 1:50 million · Regional detail'
-      : worldUnavailable ? 'Coordinate grid · World map unavailable' : 'Loading regional map…';
+    : world ? 'Natural Earth · Regional highways and borders'
+      : usa ? 'U.S. Census boundaries · Natural Earth highways'
+        : worldUnavailable ? 'Coordinate grid · World map unavailable' : 'Loading regional map…';
 }
 
 function applyPlaceMap(result) {
   const { data, offline } = result;
   const toPoint = ([lon, lat]) => geographicOffset(observation, lat, lon).map((value, index) => value + origin[index]);
   const streets = [];
+  const ways = [];
   const points = [];
   for (const feature of data.features) {
-    if (feature.geometry.type === 'LineString') streets.push(feature.geometry.coordinates.map(toPoint));
+    if (feature.geometry.type === 'LineString') {
+      const line = feature.geometry.coordinates.map(toPoint);
+      streets.push(line);
+      ways.push({ points: line, properties: feature.properties ?? {} });
+    }
     if (feature.geometry.type === 'Point') points.push([...toPoint(feature.geometry.coordinates), feature.properties.name]);
   }
-  detailMap = { data, streets, points };
+  detailMap = { data, streets, points, network: downloadedStreetNetwork(ways) };
+  document.querySelector('[data-route="roads"]').disabled = !roadNetwork();
   byId('landmarks').disabled = !city && points.length === 0;
   downloadMapButton.hidden = false;
   byId('map-attribution').hidden = false;
@@ -573,8 +599,13 @@ function applyPlaceMap(result) {
   loadMapStatus.textContent = data.features.length
     ? offline ? 'Map saved for offline use' : 'Map loaded · Browser storage unavailable'
     : 'No mapped streets or landmarks in this area';
-  updateLandmarks();
-  redrawMap();
+  if (detailMap.network) loadMapStatus.textContent += ' · Road snap available';
+  else if (ways.some(way => !way.properties.nodeIds)) loadMapStatus.textContent += ' · Reload to enable Road snap';
+  if (route === 'roads' && !tripPlaying && !walker) updateTime(minute);
+  else {
+    updateLandmarks();
+    redrawMap();
+  }
 }
 
 async function restorePlaceMap() {
@@ -622,8 +653,8 @@ function drawWorldPicker() {
     byId('world-source').textContent = usa ? 'U.S. Census Bureau boundaries · Natural Earth highways and lakes'
       : usaUnavailable ? 'U.S. map data unavailable' : 'Loading U.S. map…';
   } else {
-    renderWorld(worldCanvas, world?.land ?? [], worldPlaces, worldCursor, world?.lakes);
-    byId('world-source').textContent = 'Natural Earth · 1:50 million';
+    renderWorld(worldCanvas, world?.land ?? [], worldPlaces, worldCursor, world?.lakes, world?.borders);
+    byId('world-source').textContent = 'Natural Earth · Land, lakes, and borders';
   }
   byId('world-point').textContent = [
     formatCoordinate(worldCursor.lat, 'N', 'S'),
@@ -631,23 +662,66 @@ function drawWorldPicker() {
   ].join(' · ');
 }
 
-function chooseWorldPoint({ lat, lon }) {
+function setDestinationPin(point) {
+  destinationPin = point;
+  byId('pinned-direction').hidden = !point;
+  byId('pinned-direction').disabled = !point;
+  byId('clear-pin').hidden = !point;
+  if (point) bearingInput.value = 'pin';
+  updatePinControls();
+}
+
+function updatePinControls() {
+  byId('pin-start').setAttribute('aria-pressed', pinMode === 'start');
+  byId('pin-destination').setAttribute('aria-pressed', pinMode === 'destination');
+  map.classList.toggle('pinning', Boolean(pinMode));
+  byId('pin-status').textContent = pinMode
+    ? 'Click the map or press Enter to place the ' + (pinMode === 'start' ? 'start.' : 'destination.')
+    : destinationPin ? formatCoordinate(destinationPin.lat, 'N', 'S') + ' · ' + formatCoordinate(destinationPin.lon, 'E', 'W') : '';
+}
+
+function chooseMapPoint({ lat, lon }, zone = '') {
+  const mode = pinMode;
+  pinMode = null;
+  if (worldDialog.open) worldDialog.close();
+  if (mode === 'destination') {
+    setDestinationPin({ lat, lon });
+    rebuild();
+    return;
+  }
+  updatePinControls();
   cityInput.value = 'custom';
   customForm.hidden = false;
   latitude.value = lat.toFixed(4);
   longitude.value = lon.toFixed(4);
-  customZone.value = '';
-  applyCoordinates(latitude.valueAsNumber, longitude.valueAsNumber, '');
-  worldDialog.close();
+  customZone.value = zone;
+  applyCoordinates(latitude.valueAsNumber, longitude.valueAsNumber, zone);
 }
+
+for (const [id, mode] of [['pin-start', 'start'], ['pin-destination', 'destination']]) {
+  byId(id).addEventListener('click', () => {
+    if (tripPlaying || dayPlaying) setPlayback(false, false);
+    pinMode = pinMode === mode ? null : mode;
+    updatePinControls();
+    if (pinMode) map.focus();
+    redrawMap();
+  });
+}
+byId('clear-pin').addEventListener('click', () => {
+  pinMode = null;
+  setDestinationPin(null);
+  bearingInput.value = route === 'roads' ? 'fixed' : 'follow';
+  rebuild();
+});
 
 function openLocationPicker(view) {
   if (tripPlaying || dayPlaying) { setPlayback(false, false); redrawMap(); }
   pickerView = view;
   byId('usa-region-field').hidden = view !== 'usa';
   worldCanvas.dataset.region = view;
-  byId('world-title').textContent = view === 'usa' ? 'Pick a U.S. location' : 'Pick a world location';
-  worldCursor = { lat: observation.lat, lon: observation.lon };
+  byId('world-title').textContent = pinMode === 'destination' ? 'Pin a destination' : view === 'usa' ? 'Pick a U.S. location' : 'Pick a world location';
+  const point = pinMode === 'destination' && destinationPin ? destinationPin : observation;
+  worldCursor = { lat: point.lat, lon: point.lon };
   if (view === 'usa') worldCursor = usaCursor(worldCursor, usaRegion.value);
   worldDialog.showModal();
   worldCanvas.focus();
@@ -663,7 +737,7 @@ worldCanvas.addEventListener('click', event => {
   const { left, top, width, height } = worldCanvas.getBoundingClientRect();
   const x = event.clientX - left, y = event.clientY - top;
   const point = pickerView === 'usa' ? usaPoint(x, y, width, height, usaRegion.value) : worldPoint(x, y, width, height);
-  if (point) chooseWorldPoint(point);
+  if (point) chooseMapPoint(point);
 });
 worldCanvas.addEventListener('keydown', event => {
   const moves = { ArrowLeft: [0,-1], ArrowRight: [0,1], ArrowUp: [1,0], ArrowDown: [-1,0] };
@@ -678,17 +752,22 @@ worldCanvas.addEventListener('keydown', event => {
     }
     drawWorldPicker();
   } else if (event.key === 'Enter' || event.key === ' ') {
-    chooseWorldPoint(worldCursor);
+    chooseMapPoint(worldCursor);
   } else {
     return;
   }
   event.preventDefault();
 });
 
-for (const [key, change] of [['body', value => { target = value; }], ['route', value => {
+function selectRoute(value) {
   route = value;
-  if (route === 'roads') bearingInput.value = 'fixed';
-}]]) {
+  if (route === 'roads' && bearingInput.value === 'follow') bearingInput.value = 'fixed';
+  for (const button of document.querySelectorAll('[data-route]')) {
+    button.setAttribute('aria-pressed', button.dataset.route === route);
+  }
+}
+
+for (const [key, change] of [['body', value => { target = value; }], ['route', selectRoute]]) {
   const group = Array.from(document.querySelectorAll('[data-' + key + ']'));
   for (const button of group) {
     button.addEventListener('click', () => {
@@ -702,7 +781,11 @@ for (const id of ['planets', 'polaris', 'constellations']) byId(id).addEventList
 byId('landmarks').addEventListener('change', () => { updateLandmarks(); redrawMap(); });
 pointsButton.addEventListener('click', () => togglePoints(pointsList.hidden));
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !pointsList.hidden) {
+  if (event.key === 'Escape' && pinMode) {
+    pinMode = null;
+    updatePinControls();
+    redrawMap();
+  } else if (event.key === 'Escape' && !pointsList.hidden) {
     togglePoints(false);
     pointsButton.focus();
   }
@@ -715,6 +798,15 @@ function zoom(factor, x = 0, y = 0) {
   camera.y -= y * shift;
   camera.zoom = next;
   redrawMap();
+}
+
+function pinOnTripMap(x, y) {
+  const { width, height } = map.getBoundingClientRect();
+  const east = camera.x - origin[0] + (x - width / 2) / mapResult.scale;
+  const north = camera.y - origin[1] - (y - height / 2) / mapResult.scale;
+  const length = Math.hypot(east, north);
+  const bearing = Math.atan2(east, north) * 180 / Math.PI;
+  chooseMapPoint(destinationAt(observation, bearing, length), length < 50 ? observation.zone : '');
 }
 
 byId('zoom-in').addEventListener('click', () => zoom(1.27));
@@ -734,7 +826,7 @@ map.addEventListener('pointermove', event => {
   if (!dragging.moved && Math.hypot(dx, dy) < 4) return;
   dragging.moved = true;
   map.classList.add('dragging');
-  const limit = Math.max(150, range * 2.5);
+  const limit = Math.max(150, viewRange() * 2.5);
   camera.x = Math.max(-limit, Math.min(limit, dragging.x - dx / mapResult.scale));
   camera.y = Math.max(-limit, Math.min(limit, dragging.y + dy / mapResult.scale));
   redrawMap();
@@ -743,8 +835,12 @@ map.addEventListener('pointerup', event => {
   if (dragging?.id !== event.pointerId) return;
   if (!dragging.moved) {
     const { left, top } = map.getBoundingClientRect();
-    const marker = mapResult.markers.find(({ x, y }) => Math.hypot(x - (event.clientX - left), y - (event.clientY - top)) < 11);
-    selectLandmark(marker?.landmark ?? null);
+    const x = event.clientX - left, y = event.clientY - top;
+    if (pinMode) pinOnTripMap(x, y);
+    else {
+      const marker = mapResult.markers.find(marker => Math.hypot(marker.x - x, marker.y - y) < 11);
+      selectLandmark(marker?.landmark ?? null);
+    }
   }
   dragging = null;
   map.classList.remove('dragging');
@@ -760,13 +856,17 @@ map.addEventListener('keydown', event => {
   const movements = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,1], ArrowDown: [0,-1] };
   if (movements[event.key]) {
     const [x,y] = movements[event.key];
-    const limit = Math.max(150, range * 2.5);
+    const limit = Math.max(150, viewRange() * 2.5);
     camera.x = Math.max(-limit, Math.min(limit, camera.x + x * 45 / mapResult.scale));
     camera.y = Math.max(-limit, Math.min(limit, camera.y + y * 45 / mapResult.scale));
     redrawMap();
   } else if (event.key === '+' || event.key === '=') zoom(1.27);
   else if (event.key === '-') zoom(1 / 1.27);
   else if (event.key === 'Home') resetMap();
+  else if (pinMode && (event.key === 'Enter' || event.key === ' ')) {
+    const { width, height } = map.getBoundingClientRect();
+    pinOnTripMap(width / 2, height / 2);
+  }
   else return;
   event.preventDefault();
 });

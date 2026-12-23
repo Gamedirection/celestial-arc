@@ -81,7 +81,7 @@
           <h2><span data-icon="route"></span> Routing</h2>
           <div class="field">
             <label for="trip-bearing">Direction</label>
-            <div class="input-wrap"><select id="trip-bearing"><option value="follow">Follow Sun or Moon</option><option value="fixed">Fixed departure bearing</option></select><span class="chevron" data-icon="chevron-down"></span></div>
+            <div class="input-wrap"><select id="trip-bearing"><option value="follow">Follow Sun or Moon</option><option value="fixed">Fixed departure bearing</option><option id="pinned-direction" value="pin" hidden disabled>Pinned destination</option></select><span class="chevron" data-icon="chevron-down"></span></div>
           </div>
           <div class="segmented" role="group" aria-label="Routing mode">
             <button type="button" data-route="direct" aria-pressed="true"><span data-icon="arrow-up-right"></span> Direct</button>
@@ -105,6 +105,12 @@
         <div class="panel-header">
           <div class="panel-title"><span data-icon="map"></span><h2 id="map-title">Celestial map</h2></div>
           <span class="map-mode"><i></i><span id="map-mode">Direct path</span></span>
+        </div>
+        <div class="pin-controls" role="group" aria-label="Map pins">
+          <button type="button" id="pin-start" aria-pressed="false"><span data-icon="map-pin"></span> Pin start</button>
+          <button type="button" id="pin-destination" aria-pressed="false"><span data-icon="flag"></span> Pin destination</button>
+          <button type="button" id="clear-pin" hidden>Clear destination</button>
+          <span id="pin-status" role="status"></span>
         </div>
         <div class="map-view" id="map-view">
           <canvas id="map" tabindex="0" aria-label="Interactive celestial map. Arrow keys pan, plus and minus zoom, and Home resets the view."></canvas>

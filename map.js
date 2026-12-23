@@ -85,7 +85,7 @@ function drawWalker(ctx, x, y, stride, facing) {
 
 export function renderMap(canvas, model, camera) {
   const { ctx, width, height } = canvasContext(canvas);
-  const { city, worldLand, worldLakes, usaBorders, usaRoads, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets } = model;
+  const { city, worldLand, worldLakes, worldBorders, usaBorders, regionalRoads, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets, pin, pinMode } = model;
   const scale = baseScale(width, height, range) * camera.zoom;
   const screen = ([x, y]) => [width / 2 + (x - camera.x) * scale, height / 2 - (y - camera.y) * scale];
   const path = (points, close = false) => {
@@ -125,8 +125,11 @@ export function renderMap(canvas, model, camera) {
   if (usaBorders?.length) {
     lines(usaBorders.flatMap(polygon => polygon.map(ring => ring.map(([x, y]) => [x + origin[0], y + origin[1]]))), '#62617d', .9);
   }
-  if (usaRoads?.length) {
-    const highways = usaRoads.filter(road => road.rank <= (scale < 3 ? 4 : 8));
+  if (worldBorders?.length) {
+    lines(worldBorders.map(line => line.points.map(([x, y]) => [x + origin[0], y + origin[1]])), '#62617d', 1);
+  }
+  if (regionalRoads?.length) {
+    const highways = regionalRoads.filter(road => road.rank <= (scale < 3 ? 4 : 8));
     lines(highways.map(road => road.points.map(([x, y]) => [x + origin[0], y + origin[1]])), '#746275', .9);
   }
   for (const land of city?.land ?? []) {
@@ -314,6 +317,32 @@ export function renderMap(canvas, model, camera) {
     const [x, y] = screen(selected.point);
     circle(ctx, x, y, 9, null, '#87d8c2', 1);
     tag(selected.name, x + 12, y - 12, '#b2eddc', '#202c36', '#496b70');
+  }
+
+  if (pin) {
+    const [x, y] = screen(pin);
+    circle(ctx, x, y - 6, 6, '#33324e', '#dcc9ff', 1.6);
+    circle(ctx, x, y - 6, 2, '#dcc9ff');
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y - 2);
+    ctx.lineTo(x, y + 4);
+    ctx.lineTo(x + 4, y - 2);
+    ctx.strokeStyle = '#dcc9ff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    tag('Destination', x + 13, y + 11, '#e9dcff', '#2b253b', '#655684');
+  }
+
+  if (pinMode) {
+    const x = width / 2, y = height / 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 11, y);
+    ctx.lineTo(x + 11, y);
+    ctx.moveTo(x, y - 11);
+    ctx.lineTo(x, y + 11);
+    ctx.strokeStyle = '#f6d6cb';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
   }
 
   return { scale, markers };

@@ -7,11 +7,17 @@ export async function loadWorld() {
     if (!response.ok) throw new Error('World map data unavailable');
     return response.json();
   };
-  const [land, lakes] = await Promise.all([
+  const [land, lakes, borders, roads] = await Promise.all([
     loadLayer('./assets/world-land.json'),
     loadLayer('./assets/world-lakes.json'),
+    loadLayer('./assets/world-borders.json'),
+    loadLayer('./assets/world-roads.json'),
   ]);
-  return { land, lakes };
+  return {
+    land, lakes,
+    borders: borders.map(points => ({ points })),
+    roads: roads.map(([rank, points]) => ({ rank, points })),
+  };
 }
 
 export function worldPoint(x, y, width, height) {
@@ -70,7 +76,31 @@ export function localLand(world, location, extent = 100) {
   return regions;
 }
 
-export function renderWorld(canvas, world, places, cursor, lakes = []) {
+export function localLines(lines, observation, extent) {
+  const { lat, lon } = observation;
+  const latitudeSpan = extent / 111.32 + 1;
+  const longitudeSpan = Math.abs(lat) + latitudeSpan >= 85
+    ? 180 : Math.min(180, 1.4 * latitudeSpan / Math.cos(lat * Math.PI / 180));
+  const visible = [];
+  for (const line of lines) {
+    let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+    for (const [x, y] of line.points) {
+      const relative = ((x - lon + 540) % 360) - 180;
+      west = Math.min(west, relative);
+      east = Math.max(east, relative);
+      south = Math.min(south, y);
+      north = Math.max(north, y);
+    }
+    if (west > longitudeSpan || east < -longitudeSpan || south > lat + latitudeSpan || north < lat - latitudeSpan) continue;
+    visible.push({
+      rank: line.rank,
+      points: line.points.map(([x, y]) => geographicOffset(observation, y, x)),
+    });
+  }
+  return visible;
+}
+
+export function renderWorld(canvas, world, places, cursor, lakes = [], borders = []) {
   const { ctx, width, height } = canvasContext(canvas);
   const pixel = (lat, lon) => [(lon + 180) * width / 360, (90 - lat) * height / 180];
   ctx.fillStyle = '#151a2d';
@@ -92,6 +122,16 @@ export function renderWorld(canvas, world, places, cursor, lakes = []) {
     ctx.lineWidth = .55;
     ctx.stroke();
   }
+  ctx.beginPath();
+  for (const { points } of borders) {
+    for (const [i, [lon, lat]] of points.entries()) {
+      const continues = i > 0 && Math.abs(points[i - 1][0] - lon) < 180;
+      ctx[continues ? 'lineTo' : 'moveTo'](...pixel(lat, lon));
+    }
+  }
+  ctx.strokeStyle = '#787193aa';
+  ctx.lineWidth = .6;
+  ctx.stroke();
 
   ctx.beginPath();
   for (let lon = -150; lon <= 150; lon += 30) {

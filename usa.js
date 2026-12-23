@@ -1,5 +1,4 @@
 import { canvasContext } from './map.js';
-import { geographicOffset } from './geography.js';
 
 const regions = {
   mainland: { label: 'CONTIGUOUS UNITED STATES', box: [.035,.045,.965,.735], bounds: [-126,24,-66,50], center: { lat: 39.8, lon: -98.6 } },
@@ -78,30 +77,6 @@ export function moveUSACursor(cursor, dy, dx, region) {
     lat: Math.max(south, Math.min(north, cursor.lat + dy)),
     lon: normalize(Math.max(west, Math.min(east, unfold(cursor.lon, middle) + dx))),
   };
-}
-
-export function regionalUSARoads(roads, observation, extent) {
-  const { lat, lon } = observation;
-  const latitudeSpan = extent / 111.32 + 1;
-  const longitudeSpan = Math.abs(lat) + latitudeSpan >= 85
-    ? 180 : Math.min(180, 1.4 * latitudeSpan / Math.cos(lat * Math.PI / 180));
-  const visible = [];
-  for (const road of roads) {
-    let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
-    for (const [x, y] of road.points) {
-      const relative = normalize(x - lon);
-      west = Math.min(west, relative);
-      east = Math.max(east, relative);
-      south = Math.min(south, y);
-      north = Math.max(north, y);
-    }
-    if (west > longitudeSpan || east < -longitudeSpan || south > lat + latitudeSpan || north < lat - latitudeSpan) continue;
-    visible.push({
-      rank: road.rank,
-      points: road.points.map(([x, y]) => geographicOffset(observation, y, x)),
-    });
-  }
-  return visible;
 }
 
 export function renderUSA(canvas, { states, places, cursor, lakes = [], roads = [], region }) {
