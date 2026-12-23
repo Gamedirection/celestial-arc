@@ -1,10 +1,11 @@
-const cacheName = 'celestial-arc-v15';
+const cacheName = 'celestial-arc-v16';
 const appPath = new URL(self.registration.scope).pathname;
 const files = [
   './', './index.html', './styles.css', './app.js', './icons.js', './map.js',
-  './world.js', './place-map.js', './assets/world-land.json', './astronomy.js', './geography.js', './assets/orbit.svg', './assets/dm-sans.woff2',
+  './world.js', './place-map.js', './street-map.js', './assets/world-land.json', './astronomy.js', './geography.js', './assets/orbit.svg', './assets/dm-sans.woff2',
   './cleveland-map.geojson', './assets/world-lakes.json', './usa.js', './assets/usa-states.json', './assets/usa-roads.json',
   './assets/world-borders.json', './assets/world-roads.json',
+  './assets/vendor/pbf.js', './assets/vendor/vector-tile.js', './assets/vendor/point-geometry.js',
 ];
 
 self.addEventListener('install', event => {

@@ -120,6 +120,11 @@ h2 [data-icon],.panel-title>[data-icon]{color:#b5a5e8}
 .map-downloads{display:flex;flex-wrap:wrap;align-items:center;gap:6px 11px;padding:7px 15px;border-top:1px solid var(--border);color:var(--muted);font-size:10px}
 .map-downloads button,.map-downloads .map-download{display:flex;align-items:center;gap:5px;border:0;background:transparent;padding:2px 0;color:#cfc0f2;font-size:11px}
 .map-downloads button:hover,.map-downloads a:hover{color:var(--accent)}
+.map-downloads button:disabled{opacity:.55;cursor:default}
+.street-toggle{display:inline-flex;gap:4px;align-items:center;font-size:11px;color:#ddd2ef;cursor:pointer}
+.street-toggle input{accent-color:var(--accent);margin:0}
+.street-attribution{padding:0 15px 7px;color:var(--muted);font-size:10px;text-align:right}
+.street-attribution a{color:inherit}
 .map-downloads .icon{width:13px;height:13px}
 .map-downloads a{margin-left:auto;color:var(--muted)}
 .map-downloads .map-download{margin-left:0;text-decoration:none}

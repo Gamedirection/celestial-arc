@@ -4,6 +4,10 @@
 
 An offline-first observation planner for the Sun and Moon. Pick a starting point, set a departure time, and trace the day's celestial arc alongside a ground trip.
 
+Celestial Arc is for skywatchers, photographers planning where the Sun or Moon will be, and anyone exploring how a celestial bearing changes along a walk. It shows a sky arc and an animated ground route together, with a timeline for comparing times and directions. It runs in a browser with no account or backend.
+
+The GitHub Pages workflow publishes the app at [gamedirection.github.io/celestial-arc](https://gamedirection.github.io/celestial-arc/) after it is enabled for the repository.
+
 ## Run locally
 
 ```sh
@@ -19,13 +23,22 @@ Open <http://localhost:8090>. To serve the app without Docker, run `python3 -m h
 3. Enter **Speed (mph)** and set a duration, select **Dawn to dusk** for the Sun, or select **Moonrise to moonset** for the Moon. Dawn and dusk use civil twilight at the starting location. The Moon window begins on the selected local date and can end the next day. If either event is missing, set a duration. At 3 mph, a 30-minute trip covers 1.5 miles.
 4. Use **Play trip** and **Play day** separately or together. The green line traces the traveled route, and a dashed line previews the route ahead. At 1×, a timed trip alone advances the clock by one minute per second. Full twilight and lunar windows, and the day preview, advance one hour per second. **Playback** changes animation speed independently of the trip's mph. Resuming a paused follow trip restores its sky time.
 
-The offline world map includes [Natural Earth country borders](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-0-boundary-lines-2/), land, lakes, and generalized major roads. For local detail, **Load map** fetches OpenStreetMap streets and landmarks for an area roughly 3 km around the start, then saves the data for offline use when browser storage is available. **Download GeoJSON** exports it. **Road snap** uses the downloaded walking network when available or the bundled schematic streets in San Francisco, New York, Los Angeles, and Cleveland. A route can end early at the closest reachable street.
+## Street maps and offline downloads
+
+- **Street map** shows detailed streets as you pan and zoom. It uses [OpenFreeMap](https://openfreemap.org/), [OpenMapTiles](https://openmaptiles.org/), and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+- **Download visible map** saves street tiles for the current viewport and zoom in this browser and exports the visible map features as a GeoJSON file. Open the area online before saving it for offline use.
+- **Load map** fetches an OpenStreetMap walking network and landmarks for an area roughly 3 km around the start. **Road snap** uses that network when available, or the bundled schematic streets in San Francisco, New York, Los Angeles, and Cleveland. **Download GeoJSON** exports this separate routing and landmark dataset. A route can end early at the closest reachable street.
+- The offline world map includes [Natural Earth country borders](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-0-boundary-lines-2/), land, lakes, and generalized major roads.
 
 The offline U.S. map covers all 50 states, Washington, D.C., Puerto Rico, and the U.S. Virgin Islands. Choose a region to pick a starting point more precisely. The regional basemap includes [Census Bureau cartographic boundaries](https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html) distributed by [Vega Datasets](https://vega.github.io/vega-datasets/datasets/us_10m/) and simplified [Natural Earth major highways](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/).
 
 Select **Cleveland, OH**, then **Download Cleveland map** to save the bundled schematic map as GeoJSON. The file is included in the offline cache. **Fit trip and sky arc** brings both paths back into view. Zooming out shows the regional [Natural Earth lakes](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-lakes-reservoirs/) behind the bundled city detail.
 
 The planet layer applies a simple altitude and twilight filter. Polaris and the bundled constellation figures show directions above the horizon. The local calculations use [Paul Schlyter's orbital-elements model](https://www.stjarnhimlen.se/comp/ppcomp.html). Celestial positions and the bundled street maps are approximate.
+
+## GitHub Pages
+
+In **Settings → Pages**, select **GitHub Actions** as the source. The [Pages workflow](.github/workflows/pages.yml) runs the tests and deploys on pushes to `main`. It can also be started in the **Actions** tab.
 
 ## Screenshots
 

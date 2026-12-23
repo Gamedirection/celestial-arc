@@ -21,7 +21,7 @@ export function projectSky({ azimuth, altitude }, range = 3.7) {
   return [radius * Math.sin(bearing), radius * Math.cos(bearing)];
 }
 
-const baseScale = (width, height, range) => Math.min(width / 9.25, height / 8.9) * 3.7 / Math.max(3.7, range);
+export const baseScale = (width, height, range) => Math.min(width / 9.25, height / 8.9) * 3.7 / Math.max(3.7, range);
 
 export function fitMapCamera(width, height, range, points) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -83,9 +83,65 @@ function drawWalker(ctx, x, y, stride, facing) {
   ctx.restore();
 }
 
+function drawStreetMap(ctx, features, width, height, path, screen) {
+  const surfaceColors = { park: '#263b38', water: '#192b40', building: '#3b344c' };
+  for (const [kind, color] of Object.entries(surfaceColors)) {
+    ctx.beginPath();
+    for (const feature of features) {
+      if (feature.kind !== kind) continue;
+      const { type, coordinates } = feature.geometry;
+      const polygons = type === 'Polygon' ? [coordinates] : type === 'MultiPolygon' ? coordinates : [];
+      for (const polygon of polygons) for (const ring of polygon) path(ring, true);
+    }
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  const lineStyles = {
+    waterway: ['#426783', 1.15], border: ['#777293', .85],
+    path: ['#706581', .65], street: ['#9285a6', 1.15], highway: ['#d3a694', 1.85],
+  };
+  for (const [kind, [color, width]] of Object.entries(lineStyles)) {
+    ctx.beginPath();
+    for (const feature of features) {
+      if (feature.kind !== kind) continue;
+      const { type, coordinates } = feature.geometry;
+      const lines = type === 'LineString' ? [coordinates] : type === 'MultiLineString' ? coordinates : [];
+      for (const line of lines) path(line);
+    }
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  const cells = new Set();
+  const names = new Set();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const kind of ['place', 'street-name']) {
+    ctx.font = kind === 'place' ? '700 11px "DM Sans", sans-serif' : '550 9px "DM Sans", sans-serif';
+    for (const { name, kind: featureKind, geometry: { type, coordinates } } of features) {
+      if (featureKind !== kind || !name || names.has(name)) continue;
+      const points = type === 'Point' ? [coordinates] : type === 'LineString' || type === 'MultiPoint' ? coordinates
+        : type === 'MultiLineString' ? coordinates[0] : [];
+      if (!points?.length) continue;
+      const [x, y] = screen(points[Math.floor(points.length / 2)]);
+      if (x < 24 || x > width - 24 || y < 15 || y > height - 15) continue;
+      const cell = Math.floor(x / 96) + ',' + Math.floor(y / 21);
+      if (cells.has(cell)) continue;
+      cells.add(cell);
+      names.add(name);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#1e1c2c';
+      ctx.strokeText(name, x, y, 112);
+      ctx.fillStyle = kind === 'place' ? '#e0d2ed' : '#cfc0de';
+      ctx.fillText(name, x, y, 112);
+    }
+  }
+}
+
 export function renderMap(canvas, model, camera) {
   const { ctx, width, height } = canvasContext(canvas);
-  const { city, worldLand, worldLakes, worldBorders, usaBorders, regionalRoads, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets, pin, pinMode } = model;
+  const { city, worldLand, worldLakes, worldBorders, usaBorders, regionalRoads, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets, pin, pinMode, streetView } = model;
   const scale = baseScale(width, height, range) * camera.zoom;
   const screen = ([x, y]) => [width / 2 + (x - camera.x) * scale, height / 2 - (y - camera.y) * scale];
   const path = (points, close = false) => {
@@ -168,24 +224,25 @@ export function renderMap(canvas, model, camera) {
   for (let y = Math.ceil(lowY / step) * step; y < highY; y += step) grid.push([[lowX,y],[highX,y]]);
   lines(grid, '#b4a4d40d', .75);
 
-  for (const major of scale >= 12 ? [false, true] : scale >= 5 ? [true] : []) {
+  const useStreetView = streetView?.complete && streetView.features.some(feature => feature.kind === 'street' || feature.kind === 'highway');
+  for (const major of useStreetView ? [] : scale >= 12 ? [false, true] : scale >= 5 ? [true] : []) {
     const streets = network?.streets?.filter(street => street.major === major &&
       street.a[0] > lowX - 1 && street.a[0] < highX + 1 && street.a[1] > lowY - 1 && street.a[1] < highY + 1);
     lines(streets?.map(street => [street.a, street.b]) ?? [], major ? '#4b435c' : '#38334c', major ? 1.05 : .65);
   }
   ctx.lineJoin = 'round';
-  if (city) {
+  if (city && !useStreetView) {
     lines(city.avenues, '#2c283e', 3.4);
     lines(city.avenues, '#5c5068', 1.08);
     lines(city.highways, '#231f32', 4.8);
     lines(city.highways, '#5c4f69', 2.15);
     lines(city.highways, '#75627e', .65);
   }
-  if (detailStreets) lines(detailStreets, '#927f9f', .95);
+  if (detailStreets && !useStreetView) lines(detailStreets, '#927f9f', .95);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const [x, y, label, major] of city ? [...city.labels, ...city.water] : []) {
+  for (const [x, y, label, major] of city && !useStreetView ? [...city.labels, ...city.water] : []) {
     const isWater = city.water.some(entry => entry[2] === label);
     if (scale < 14 && !major && !isWater) continue;
     ctx.font = isWater ? 'italic 600 11px "DM Sans", sans-serif' : (major ? '750 12px' : '650 8px') + ' "DM Sans", sans-serif';
@@ -198,6 +255,7 @@ export function renderMap(canvas, model, camera) {
     ctx.fillText(label, sx, sy);
   }
   ctx.letterSpacing = '0px';
+  if (streetView?.features.length) drawStreetMap(ctx, streetView.features, width, height, path, screen);
 
   const [ox, oy] = screen(origin);
   ctx.beginPath();

@@ -4,10 +4,11 @@ import {
   cities, majorCities, nearbyCityMap, streetNetwork, downloadedStreetNetwork, nearbyPoints, walkingPath, trackingPath, pointAlongWalk,
   kilometersPerMile, destinationAt, geographicOffset,
 } from './geography.js';
-import { fitMapCamera, projectSky, renderMap, renderChart } from './map.js';
+import { baseScale, fitMapCamera, projectSky, renderMap, renderChart } from './map.js';
 import { loadWorld, localLand, localLines, renderWorld, worldPoint } from './world.js';
 import { loadUSA, moveUSACursor, renderUSA, usaCursor, usaPoint } from './usa.js';
 import { downloadPlaceMap, loadPlaceMap, placeMapArea, savedPlaceMap } from './place-map.js';
+import { StreetMap, visibleStreetArea } from './street-map.js';
 
 const byId = id => document.getElementById(id);
 const cityInput = byId('city');
@@ -37,6 +38,9 @@ const windowInput = byId('trip-window');
 const loadMapButton = byId('load-place-map');
 const loadMapStatus = byId('load-map-status');
 const downloadMapButton = byId('download-place-map');
+const streetMapEnabled = byId('street-map-enabled');
+const downloadVisibleMap = byId('download-visible-map');
+const streetMapStatus = byId('street-map-status');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const worldPlaces = Object.values({ ...cities, ...majorCities });
 const sampleInterval = 10;
@@ -99,6 +103,17 @@ let tripPlaying = false;
 let dayPlaying = false;
 let playbackFrame = 0;
 let lastFrame = null;
+let streetPaintQueued = false;
+let streetSignature = '';
+let savingVisibleMap = false;
+const streetMap = new StreetMap(() => {
+  if (streetPaintQueued) return;
+  streetPaintQueued = true;
+  requestAnimationFrame(() => {
+    streetPaintQueued = false;
+    redrawMap();
+  });
+});
 const camera = { x: city.center[0], y: city.center[1], zoom: 1 };
 const minutesToDate = value => new Date(day.start + value * 60000);
 const readClock = value => day.clock.format(minutesToDate(value));
@@ -111,19 +126,58 @@ const roadNetwork = () => detailMap?.network ?? network;
 const mapOffset = point => geographicOffset(observation, point.lat, point.lon).map((value, axis) => value + origin[axis]);
 
 function redrawMap() {
+  const { width, height } = map.getBoundingClientRect();
+  const scale = baseScale(width, height, viewRange()) * camera.zoom;
+  const signature = [streetMapEnabled.checked, observation.lat, observation.lon, ...origin, camera.x, camera.y, scale, width, height].join(',');
+  if (streetSignature !== signature) {
+    streetSignature = signature;
+    streetMap.setView(streetMapEnabled.checked
+      ? visibleStreetArea({ observation, origin, camera, width, height, scale })
+      : null);
+  }
+  const streetView = streetMap.projected();
   mapResult = renderMap(map, {
     city, worldLand, worldLakes, worldBorders, usaBorders, regionalRoads, origin, network,
     samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range: viewRange(),
     skyRange: Math.max(minimumSkyRange, range),
     pin: destinationPin ? mapOffset(destinationPin) : null, pinMode,
-    detailStreets: detailMap?.streets,
+    detailStreets: detailMap?.streets, streetView,
   }, camera);
+  byId('street-attribution').hidden = !streetView?.ready;
+  downloadVisibleMap.disabled = !streetView || savingVisibleMap;
+  byId('map-note').textContent = streetView?.ready ? (streetView.saved ? 'Saved street map' : 'Street map')
+    : streetView?.failed === streetView?.total && streetView?.total ? 'Street map unavailable · Regional map'
+      : streetView?.total ? 'Loading street map… · Regional map'
+        : city ? 'Schematic streets · Regional map' : 'Regional map';
   const estimated = 75 / (mapResult.scale * kilometersPerMile);
   const power = 10 ** Math.floor(Math.log10(estimated));
   const mile = ([1, 2, 5].filter(factor => factor * power <= estimated).at(-1) ?? 1) * power;
   byId('scale-label').textContent = formatMiles(mile * kilometersPerMile);
   byId('scale-line').style.width = mile * kilometersPerMile * mapResult.scale + 'px';
 }
+
+streetMapEnabled.addEventListener('change', () => {
+  streetMapStatus.textContent = '';
+  redrawMap();
+  if (streetMapEnabled.checked) streetMap.retry();
+});
+window.addEventListener('online', () => streetMap.retry());
+downloadVisibleMap.addEventListener('click', async () => {
+  if (savingVisibleMap || !streetMap.view) return;
+  savingVisibleMap = true;
+  downloadVisibleMap.disabled = true;
+  streetMapStatus.textContent = 'Saving visible map…';
+  try {
+    const { data, saved, center } = await streetMap.download();
+    downloadPlaceMap(placeMapArea(center), data, 'celestial-arc-visible-map.geojson');
+    streetMapStatus.textContent = saved ? 'Visible map saved for offline use.' : 'GeoJSON downloaded. Browser storage unavailable.';
+  } catch (error) {
+    streetMapStatus.textContent = error.message;
+  } finally {
+    savingVisibleMap = false;
+    redrawMap();
+  }
+});
 
 function skyLayers() {
   const date = current.date;

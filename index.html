@@ -134,11 +134,19 @@
         </div>
         <div id="points" class="points" hidden></div>
         <div class="map-downloads">
+          <label class="street-toggle"><input id="street-map-enabled" type="checkbox" checked> Street map</label>
+          <button type="button" id="download-visible-map"><span data-icon="download"></span> Download visible map</button>
+          <span id="street-map-status" role="status"></span>
           <a id="download-cleveland-map" class="map-download" href="./cleveland-map.geojson" download="cleveland-map.geojson" hidden><span data-icon="download"></span> Download Cleveland map</a>
           <button id="load-place-map" type="button" title="Fetch OpenStreetMap streets and landmarks for this area"><span data-icon="map"></span><span id="load-map-label">Load map</span></button>
           <button id="download-place-map" type="button" hidden><span data-icon="download"></span> Download GeoJSON</button>
           <span id="load-map-status" role="status"></span>
           <a id="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" hidden>© OpenStreetMap contributors</a>
+        </div>
+        <div class="street-attribution" id="street-attribution" hidden>
+          <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> ·
+          <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> ·
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
         </div>
       </section>
 

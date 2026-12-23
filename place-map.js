@@ -77,11 +77,11 @@ export async function loadPlaceMap(area) {
   return result;
 }
 
-export function downloadPlaceMap(area, data) {
+export function downloadPlaceMap(area, data, filename = 'celestial-arc-' + area.key.replace(',', '_') + '.geojson') {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/geo+json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'celestial-arc-' + area.key.replace(',', '_') + '.geojson';
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
