@@ -1,5 +1,5 @@
 services:
   celestial-arc:
-    build: .
+    image: ghcr.io/gamedirection/celestial-arc:latest
     ports:
       - "127.0.0.1:8090:80"

@@ -11,11 +11,14 @@ Open the hosted app on [GitHub Pages](https://gamedirection.github.io/celestial-
 ## Run locally
 
 ```sh
-docker compose up --build -d
+docker compose pull
+docker compose up -d
 docker compose port celestial-arc 80
 ```
 
 Open the reported address in your browser using HTTP. After the first load, the browser can reload the cached app offline.
+
+The Compose image is published to [GitHub Container Registry](https://github.com/Gamedirection/celestial-arc/pkgs/container/celestial-arc) for amd64 and arm64. To build the image from the checked-out source instead, run `docker compose -f compose.yaml -f compose.build.yaml up --build -d`. Pushes to `main` publish the `latest` image automatically.
 
 ## Plan a trip
 
