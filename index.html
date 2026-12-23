@@ -27,7 +27,7 @@
       <div>
         <p class="eyebrow"><span data-icon="sparkles"></span> CELESTIAL NAVIGATION</p>
         <h1>Observation planner<span>.</span></h1>
-        <p class="subtitle">Trace the daily path of the Sun or Moon and plan a walk along its bearing.</p>
+        <p class="subtitle">Trace the daily path of the Sun or Moon and plan a walk that follows it.</p>
       </div>
       <div class="coordinates"><span data-icon="map-pin"></span><span id="coordinates"></span></div>
     </section>
@@ -76,15 +76,24 @@
 
         <div class="settings routing">
           <h2><span data-icon="route"></span> Routing</h2>
+          <div class="field">
+            <label for="trip-bearing">Direction</label>
+            <div class="input-wrap"><select id="trip-bearing"><option value="follow">Follow Sun or Moon</option><option value="fixed">Fixed departure bearing</option></select><span class="chevron" data-icon="chevron-down"></span></div>
+          </div>
           <div class="segmented" role="group" aria-label="Routing mode">
             <button type="button" data-route="direct" aria-pressed="true"><span data-icon="arrow-up-right"></span> Direct</button>
-            <button type="button" data-route="roads" aria-pressed="false"><span data-icon="route"></span> Road snap</button>
+            <button type="button" data-route="roads" aria-pressed="false" title="Route toward the departure bearing on bundled streets"><span data-icon="route"></span> Road snap</button>
+          </div>
+          <div class="field trip-window">
+            <label for="trip-window">Trip window</label>
+            <div class="input-wrap"><select id="trip-window"><option value="duration">Set a duration</option><option value="daylight">Dawn to dusk</option></select><span class="chevron" data-icon="chevron-down"></span></div>
           </div>
           <div class="trip-fields coordinate-fields">
             <div class="field"><label for="travel-speed">Speed (mph)</label><div class="input-wrap"><input id="travel-speed" inputmode="decimal" type="number" min="0.1" max="150" step="any" value="3" required></div></div>
-            <div class="field"><label for="travel-time">Travel time (min)</label><div class="input-wrap"><input id="travel-time" inputmode="decimal" type="number" min="1" max="480" step="any" value="60" required></div></div>
+            <div class="field" id="trip-duration-field"><label for="travel-time">Travel time (min)</label><div class="input-wrap"><input id="travel-time" inputmode="decimal" type="number" min="1" max="480" step="any" value="60" required></div></div>
           </div>
           <p class="trip-summary" id="trip-summary"></p>
+          <p class="trip-summary" id="trip-window-summary" hidden></p>
           <label class="toggle-row landmark-row"><span class="layer-icon landmarks" data-icon="flag"></span><span>Nearby landmarks</span><input id="landmarks" type="checkbox" role="switch" checked><i></i></label>
         </div>
       </aside>

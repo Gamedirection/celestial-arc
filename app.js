@@ -1,7 +1,7 @@
 import './icons.js';
-import { position, fixedStar, localDay, planets, polaris, constellations } from './astronomy.js';
+import { position, fixedStar, localDay, civilDaylight, planets, polaris, constellations } from './astronomy.js';
 import {
-  cities, majorCities, nearbyCityMap, streetNetwork, nearbyPoints, walkingPath, pointAlongWalk,
+  cities, majorCities, nearbyCityMap, streetNetwork, nearbyPoints, walkingPath, trackingPath, pointAlongWalk,
   kilometersPerMile, destinationAt, geographicOffset,
 } from './geography.js';
 import { projectSky, renderMap, renderChart } from './map.js';
@@ -29,6 +29,8 @@ const skyButton = byId('sky-toggle');
 const playbackSpeed = byId('playback-speed');
 const speedInput = byId('travel-speed');
 const durationInput = byId('travel-time');
+const bearingInput = byId('trip-bearing');
+const windowInput = byId('trip-window');
 const loadMapButton = byId('load-place-map');
 const loadMapStatus = byId('load-map-status');
 const downloadMapButton = byId('download-place-map');
@@ -63,6 +65,9 @@ let lastDate = dateInput.value;
 let speed = 3;
 let duration = 60;
 let range = speed * kilometersPerMile;
+let daylight = null;
+let tripDurationMs = duration * 60000;
+let manualDeparture = timeInput.value;
 let trip = null;
 let nearby = [];
 let selected = null;
@@ -127,7 +132,8 @@ function skyLayers() {
     }
   }
   const hasLayers = ['planets', 'polaris', 'constellations'].some(id => byId(id).checked);
-  let mode = route === 'direct' ? 'Straight trip' : trip ? 'Road-snapped trip' : 'No road route in this range';
+  let mode = route === 'roads' ? (trip ? 'Road-snapped trip' : 'No road route in this range')
+    : bearingInput.value === 'follow' ? 'Following ' + target : 'Fixed bearing';
   if ((route === 'direct' || trip) && hasLayers && !overlays.some(layer => layer.items.length)) mode += ' · Sky layers empty';
   byId('map-mode').textContent = mode;
   return overlays;
@@ -224,22 +230,31 @@ function updateTime(value) {
   if (tripPlaying || dayPlaying) setPlayback(false, false);
   walker = null;
   byId('trip-progress').textContent = '';
-  minute = Math.max(0, Math.min(day.minutes - 1, value));
-  departureInstant = minutesToDate(minute).getTime();
+  minute = daylight ? (daylight.dawn - day.start) / 60000 : Math.max(0, Math.min(day.minutes - 1, value));
+  departureInstant = daylight?.dawn ?? minutesToDate(minute).getTime();
   updateSky(departureInstant);
   const heading = current.azimuth;
-  trip = walkingPath(origin, heading, range, route === 'roads' ? network : null);
+  const noDaylight = windowInput.value === 'daylight' && !daylight;
+  const follow = bearingInput.value === 'follow';
+  if (noDaylight) trip = null;
+  else if (follow) {
+    trip = trackingPath(origin, observation, speed * kilometersPerMile, departureInstant, tripDurationMs,
+      (instant, location) => position(target, new Date(instant), location).azimuth);
+  } else {
+    trip = walkingPath(origin, heading, range, route === 'roads' ? network : null);
+  }
   walkButton.disabled = !trip;
   byId('walk-reset').disabled = !trip;
-  const endpoint = destinationAt(observation, heading, range);
+  const endpoint = trip?.destination ?? destinationAt(observation, heading, range);
   const summary = byId('trip-summary');
   summary.textContent = trip
-    ? formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading)
-    : formatMiles(range) + ' requested · Choose Direct to continue';
-  summary.title = route === 'direct'
+    ? formatMiles(trip.length) + ' · ' + Math.round(heading) % 360 + '° ' + compassPoint(heading) + (follow ? ' at departure' : '')
+    : noDaylight ? 'A dawn-to-dusk window is unavailable on this date.'
+      : formatMiles(range) + ' requested · Choose Direct to continue';
+  summary.title = trip && route === 'direct'
     ? 'Destination: ' + formatCoordinate(endpoint.lat, 'N', 'S') + ', ' + formatCoordinate(endpoint.lon, 'E', 'W')
     : '';
-  timeInput.value = readClock(minute);
+  timeInput.value = noDaylight ? '' : readClock(minute);
   updateLandmarks();
   renderSky();
 }
@@ -320,9 +335,7 @@ function rebuild() {
   if (tripPlaying || dayPlaying) setPlayback(false, false);
   walker = null;
   if (speedInput.validity.valid) speed = speedInput.valueAsNumber;
-  if (durationInput.validity.valid) duration = durationInput.valueAsNumber;
-  range = speed * duration / 60 * kilometersPerMile;
-  refreshWorldLand();
+  if (!durationInput.disabled && durationInput.validity.valid) duration = durationInput.valueAsNumber;
   if (dateInput.validity.valid) lastDate = dateInput.value;
   day = localDay(lastDate, observation.zone);
   if (day.minutes === 0) {
@@ -330,6 +343,20 @@ function rebuild() {
     dateInput.value = lastDate;
     day = localDay(lastDate, observation.zone);
   }
+  const useDaylight = windowInput.value === 'daylight';
+  daylight = useDaylight ? civilDaylight(day, observation) : null;
+  tripDurationMs = daylight ? daylight.dusk - daylight.dawn : duration * 60000;
+  range = speed * tripDurationMs / 3600000 * kilometersPerMile;
+  refreshWorldLand();
+  byId('trip-duration-field').hidden = useDaylight;
+  timeInput.disabled = useDaylight;
+  durationInput.disabled = useDaylight;
+  const windowSummary = byId('trip-window-summary');
+  windowSummary.hidden = !daylight;
+  windowSummary.textContent = daylight
+    ? 'Dawn ' + day.clock.format(daylight.dawn) + ' · Dusk ' + day.clock.format(daylight.dusk) +
+      (day.dateAt(daylight.dawn) === day.dateAt(daylight.dusk) ? '' : ' (next day)')
+    : '';
   loadSkyDay(day);
   byId('arc-label').textContent = target + ' arc';
   byId('coordinates').textContent = formatCoordinate(observation.lat, 'N', 'S') + '  ·  ' + formatCoordinate(observation.lon, 'E', 'W');
@@ -397,6 +424,19 @@ customForm.addEventListener('input', () => {
   locationStatus.textContent = 'Apply coordinates to update the map.';
 });
 dateInput.addEventListener('change', rebuild);
+windowInput.addEventListener('change', () => {
+  if (windowInput.value === 'daylight') manualDeparture = timeInput.value;
+  else timeInput.value = manualDeparture;
+  rebuild();
+});
+bearingInput.addEventListener('change', () => {
+  if (bearingInput.value === 'follow' && route === 'roads') {
+    route = 'direct';
+    document.querySelector('[data-route="roads"]').setAttribute('aria-pressed', false);
+    document.querySelector('[data-route="direct"]').setAttribute('aria-pressed', true);
+  }
+  rebuild();
+});
 for (const input of [speedInput, durationInput]) {
   input.addEventListener('change', () => {
     if (!input.reportValidity()) return;
@@ -409,6 +449,14 @@ timeInput.addEventListener('focus', () => {
 });
 timeInput.addEventListener('change', () => updateTime(inputMinute()));
 scrubber.addEventListener('input', () => {
+  if (windowInput.value === 'daylight') {
+    if (tripPlaying || dayPlaying) setPlayback(false, false);
+    walker = null;
+    byId('trip-progress').textContent = '';
+    updateSky(skyDay.start + Number(scrubber.value) * 60000);
+    renderSky();
+    return;
+  }
   if (skyDay.start !== day.start) {
     day = skyDay;
     lastDate = day.dateAt(day.start);
@@ -424,6 +472,10 @@ walkButton.addEventListener('click', () => {
     return;
   }
   if (!walker || walker.traveled >= trip.length) resetWalker();
+  else if (bearingInput.value === 'follow') {
+    const elapsed = walker.traveled * 3600000 / (speed * kilometersPerMile);
+    updateSky(departureInstant + Math.round(elapsed));
+  }
   setPlayback(true, dayPlaying);
   renderSky();
 });
@@ -457,7 +509,7 @@ document.addEventListener('visibilitychange', () => {
 function refreshWorldLand() {
   const useCityMap = city && range <= 13;
   if (!useCityMap && world && (cachedWorldArea !== observation || cachedWorldRange !== range)) {
-    worldLand = localLand(world, observation, Math.max(100, range * 4));
+    worldLand = localLand(world, observation, Math.min(10000, Math.max(100, range * 4)));
     cachedWorldArea = observation;
     cachedWorldRange = range;
   }
@@ -572,7 +624,10 @@ worldCanvas.addEventListener('keydown', event => {
   event.preventDefault();
 });
 
-for (const [key, change] of [['body', value => { target = value; }], ['route', value => { route = value; }]]) {
+for (const [key, change] of [['body', value => { target = value; }], ['route', value => {
+  route = value;
+  if (route === 'roads') bearingInput.value = 'fixed';
+}]]) {
   const group = Array.from(document.querySelectorAll('[data-' + key + ']'));
   for (const button of group) {
     button.addEventListener('click', () => {

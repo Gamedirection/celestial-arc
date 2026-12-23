@@ -129,3 +129,27 @@ export function localDay(date, zone) {
   const end = startOfDate(utcMidnight + 86400000);
   return { start, end, clock, dateAt, minutes: Math.ceil((end - start) / 60000) };
 }
+
+export function civilDaylight(day, location) {
+  // Civil dawn and dusk are the rising and falling crossings of −6°.
+  const altitude = instant => position('Sun', new Date(instant), location).altitude + 6;
+  function crossing(start, end, rising) {
+    let left = start;
+    for (let right = Math.min(left + 120000, end); left < end; right = Math.min(left + 120000, end)) {
+      if ((altitude(left) >= 0) !== rising && (altitude(right) >= 0) === rising) {
+        while (right - left > 100) {
+          const middle = Math.floor((left + right) / 2);
+          if ((altitude(middle) >= 0) === rising) right = middle;
+          else left = middle;
+        }
+        return right;
+      }
+      left = right;
+    }
+    return null;
+  }
+
+  const dawn = crossing(day.start - 1, day.end - 1, true);
+  const dusk = dawn === null ? null : crossing(dawn, dawn + 86400000, false);
+  return dusk === null ? null : { dawn, dusk };
+}

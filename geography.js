@@ -305,6 +305,26 @@ export function walkingPath(origin, heading, kilometers, network = null) {
   return { points, lengths, length };
 }
 
+export function trackingPath(origin, observer, kilometersPerHour, departure, durationMs, bearingAt) {
+  const points = [origin];
+  const lengths = [];
+  let location = observer;
+  for (let elapsed = 0; elapsed < durationMs;) {
+    const step = Math.min(60000, durationMs - elapsed);
+    const distance = kilometersPerHour * step / 3600000;
+    // Estimate the mid-step heading from the location reached halfway through the step.
+    const startBearing = bearingAt(departure + elapsed, location);
+    const midpoint = destinationAt(location, startBearing, distance / 2);
+    const heading = bearingAt(departure + elapsed + step / 2, midpoint);
+    location = destinationAt(location, heading, distance);
+    const offset = geographicOffset(observer, location.lat, location.lon);
+    points.push(offset.map((value, axis) => value + origin[axis]));
+    lengths.push(distance);
+    elapsed += step;
+  }
+  return { points, lengths, length: kilometersPerHour * durationMs / 3600000, destination: location };
+}
+
 export function pointAlongWalk(path, traveled) {
   let remaining = Math.max(0, traveled);
   for (const [index, length] of path.lengths.entries()) {
