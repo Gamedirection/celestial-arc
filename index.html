@@ -121,9 +121,14 @@
       <section class="panel timeline" aria-labelledby="timeline-title">
         <div class="timeline-header">
           <div class="timeline-heading"><div class="panel-title"><span data-icon="chart"></span><h2 id="timeline-title">Daily altitude</h2></div><p id="timeline-date"></p></div>
-          <div class="walk-controls" role="group" aria-label="Path animation">
-            <button id="walk-toggle" class="walk-toggle" type="button" title="One second of animation represents one minute of travel"><span data-icon="play"></span><span data-icon="pause" hidden></span><span id="walk-action">Play trip</span></button>
+          <div class="walk-controls" role="group" aria-label="Animation controls">
+            <button id="walk-toggle" class="walk-toggle" type="button" title="At 1×, one second of playback represents one minute of travel"><span data-icon="play"></span><span data-icon="pause" hidden></span><span id="walk-action">Play trip</span></button>
             <button id="walk-reset" class="walk-reset" type="button" title="Return to the starting location" aria-label="Return to the starting location" data-icon="rewind"></button>
+            <button id="sky-toggle" class="sky-toggle" type="button" title="At 1×, one second of playback represents one hour in the sky"><span data-icon="sun"></span><span id="sky-action">Play day</span></button>
+            <label class="playback-speed" for="playback-speed">
+              <span>Playback</span>
+              <span class="input-wrap"><select id="playback-speed" aria-label="Animation playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select><span class="chevron" data-icon="chevron-down"></span></span>
+            </label>
             <span id="trip-progress"></span>
           </div>
           <div class="readouts">

@@ -25,6 +25,8 @@ const locationStatus = byId('location-status');
 const worldDialog = byId('world-dialog');
 const worldCanvas = byId('world-map');
 const walkButton = byId('walk-toggle');
+const skyButton = byId('sky-toggle');
+const playbackSpeed = byId('playback-speed');
 const speedInput = byId('travel-speed');
 const durationInput = byId('travel-time');
 const loadMapButton = byId('load-place-map');
@@ -33,6 +35,7 @@ const downloadMapButton = byId('download-place-map');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const worldPlaces = Object.values({ ...cities, ...majorCities });
 const sampleInterval = 10;
+const minimumSkyRange = 2.5;
 const availableZones = new Set([
   'UTC', Intl.DateTimeFormat().resolvedOptions().timeZone,
   ...Object.values({ ...cities, ...majorCities }).map(location => location.zone),
@@ -73,14 +76,14 @@ let detailMap = null;
 let detailArea;
 const pendingMaps = new Set();
 let walker = null;
-let walking = false;
-let walkFrame = 0;
+let playback = null;
+let playbackFrame = 0;
 let lastFrame = null;
 const camera = { x: city.center[0], y: city.center[1], zoom: 1 };
 const minutesToDate = value => new Date(day.start + value * 60000);
 const readClock = value => day.clock.format(minutesToDate(value));
 const compassPoint = azimuth => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(azimuth / 22.5) % 16];
-const groundPoint = sky => projectSky(sky, range).map((value, axis) => value + origin[axis]);
+const groundPoint = sky => projectSky(sky, Math.max(minimumSkyRange, range)).map((value, axis) => value + origin[axis]);
 const formatCoordinate = (value, positive, negative) => Math.abs(value).toFixed(4) + '°' + (value === 0 ? '' : ' ' + (value > 0 ? positive : negative));
 const formatMiles = kilometers => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(kilometers / kilometersPerMile) + ' mi';
 
@@ -89,6 +92,7 @@ function redrawMap() {
   mapResult = renderMap(map, {
     city: useCityMap ? city : null, worldLand, origin, network: useCityMap ? network : null,
     samples, current, trip, nearby, overlays: skyLayers(), selected, walker, range,
+    skyRange: Math.max(minimumSkyRange, range),
     detailStreets: detailMap?.streets,
   }, camera);
   const estimated = 75 / (mapResult.scale * kilometersPerMile);
@@ -216,7 +220,7 @@ function renderSky() {
 }
 
 function updateTime(value) {
-  if (walking) setWalking(false);
+  if (playback) setPlayback(null);
   walker = null;
   byId('trip-progress').textContent = '';
   minute = Math.max(0, Math.min(day.minutes - 1, value));
@@ -239,41 +243,47 @@ function updateTime(value) {
   renderSky();
 }
 
-function setWalking(playing) {
-  walking = playing;
-  cancelAnimationFrame(walkFrame);
+function setPlayback(mode) {
+  playback = mode;
+  cancelAnimationFrame(playbackFrame);
   lastFrame = null;
-  walkButton.querySelector('[data-icon="play"]').hidden = playing;
-  walkButton.querySelector('[data-icon="pause"]').hidden = !playing;
-  byId('walk-action').textContent = playing ? 'Pause trip' : 'Play trip';
-  if (playing) walkFrame = requestAnimationFrame(advanceWalk);
-  else if (walker) walker.stride = 0;
+  walkButton.querySelector('[data-icon="play"]').hidden = mode === 'trip';
+  walkButton.querySelector('[data-icon="pause"]').hidden = mode !== 'trip';
+  byId('walk-action').textContent = mode === 'trip' ? 'Pause trip' : 'Play trip';
+  byId('sky-action').textContent = mode === 'sky' ? 'Pause day' : 'Play day';
+  if (mode !== 'trip' && walker) walker.stride = 0;
+  if (mode) playbackFrame = requestAnimationFrame(advancePlayback);
 }
 
-function advanceWalk(now) {
-  if (!walking) return;
+function advancePlayback(now) {
+  if (!playback) return;
   if (lastFrame === null) lastFrame = now;
   if (now - lastFrame >= 30) {
     const delta = Math.min(now - lastFrame, 100);
-    const kilometersPerHour = speed * kilometersPerMile;
-    const next = Math.min(trip.length, walker.traveled + delta * kilometersPerHour / 60000);
+    const multiplier = Number(playbackSpeed.value);
     lastFrame = now;
-    const point = pointAlongWalk(trip, next);
-    if (Math.abs(point[0] - walker.point[0]) > .0001) walker.facing = point[0] > walker.point[0] ? 1 : -1;
-    walker.point = point;
-    walker.traveled = next;
-    walker.label = formatMiles(next);
-    byId('trip-progress').textContent = walker.label + ' / ' + formatMiles(trip.length);
-    if (next >= trip.length) {
-      setWalking(false);
-    } else {
-      walker.phase += delta * .013;
+    if (playback === 'trip') {
+      const kilometersPerHour = speed * kilometersPerMile;
+      const next = Math.min(trip.length, walker.traveled + delta * multiplier * kilometersPerHour / 60000);
+      const point = pointAlongWalk(trip, next);
+      if (Math.abs(point[0] - walker.point[0]) > .0001) walker.facing = point[0] > walker.point[0] ? 1 : -1;
+      walker.point = point;
+      walker.traveled = next;
+      walker.label = formatMiles(next);
+      byId('trip-progress').textContent = walker.label + ' / ' + formatMiles(trip.length);
+      walker.phase += delta * .013 * Math.sqrt(multiplier);
       walker.stride = reducedMotion.matches ? 0 : 1.3 * Math.sin(walker.phase);
+      if (next >= trip.length) setPlayback(null);
+      updateSky(departureInstant + Math.round(next * 3600000 / kilometersPerHour));
+    } else {
+      const lastInstant = skyDay.end - 1;
+      const next = Math.min(lastInstant, current.date.getTime() + delta * multiplier * 3600);
+      if (next >= lastInstant) setPlayback(null);
+      updateSky(next);
     }
-    updateSky(departureInstant + Math.round(next * 3600000 / kilometersPerHour));
     renderSky();
   }
-  if (walking) walkFrame = requestAnimationFrame(advanceWalk);
+  if (playback) playbackFrame = requestAnimationFrame(advancePlayback);
 }
 
 function inputMinute() {
@@ -291,7 +301,7 @@ function inputMinute() {
 }
 
 function rebuild() {
-  if (walking) setWalking(false);
+  if (playback) setPlayback(null);
   walker = null;
   if (speedInput.validity.valid) speed = speedInput.valueAsNumber;
   if (durationInput.validity.valid) duration = durationInput.valueAsNumber;
@@ -379,7 +389,7 @@ for (const input of [speedInput, durationInput]) {
   });
 }
 timeInput.addEventListener('focus', () => {
-  if (walking) { setWalking(false); redrawMap(); }
+  if (playback) { setPlayback(null); redrawMap(); }
 });
 timeInput.addEventListener('change', () => updateTime(inputMinute()));
 scrubber.addEventListener('input', () => {
@@ -392,18 +402,28 @@ scrubber.addEventListener('input', () => {
 });
 walkButton.addEventListener('click', () => {
   if (!trip) return;
-  if (walking) {
-    setWalking(false);
+  if (playback === 'trip') {
+    setPlayback(null);
     redrawMap();
     return;
   }
   if (!walker || walker.traveled >= trip.length) resetWalker();
-  setWalking(true);
+  else updateSky(departureInstant + Math.round(walker.traveled * 3600000 / (speed * kilometersPerMile)));
+  setPlayback('trip');
+  renderSky();
+});
+skyButton.addEventListener('click', () => {
+  if (playback === 'sky') {
+    setPlayback(null);
+    return;
+  }
+  if (current.date.getTime() >= skyDay.end - 60000) updateSky(skyDay.start);
+  setPlayback('sky');
   renderSky();
 });
 byId('walk-reset').addEventListener('click', () => {
   if (!trip) return;
-  if (walking) setWalking(false);
+  if (playback) setPlayback(null);
   resetWalker();
   renderSky();
 });
@@ -413,8 +433,8 @@ function resetWalker() {
   updateSky(departureInstant);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && walking) {
-    setWalking(false);
+  if (document.hidden && playback) {
+    setPlayback(null);
     redrawMap();
   }
 });
@@ -511,7 +531,7 @@ function chooseWorldPoint({ lat, lon }) {
 }
 
 byId('open-world').addEventListener('click', () => {
-  if (walking) { setWalking(false); redrawMap(); }
+  if (playback) { setPlayback(null); redrawMap(); }
   worldCursor = { lat: observation.lat, lon: observation.lon };
   worldDialog.showModal();
   worldCanvas.focus();

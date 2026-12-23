@@ -65,7 +65,7 @@ function drawWalker(ctx, x, y, stride, facing) {
 
 export function renderMap(canvas, model, camera) {
   const { ctx, width, height } = canvasContext(canvas);
-  const { city, worldLand, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, detailStreets } = model;
+  const { city, worldLand, origin, network, samples, current, trip, nearby, overlays, selected, walker, range, skyRange = range, detailStreets } = model;
   const scale = Math.min(width / 9.25, height / 8.9) * camera.zoom * 3.7 / Math.max(3.7, range);
   const screen = ([x, y]) => [width / 2 + (x - camera.x) * scale, height / 2 - (y - camera.y) * scale];
   const path = (points, close = false) => {
@@ -170,7 +170,7 @@ export function renderMap(canvas, model, camera) {
 
   const [ox, oy] = screen(origin);
   ctx.beginPath();
-  ctx.arc(ox, oy, range * scale, 0, Math.PI * 2);
+  ctx.arc(ox, oy, skyRange * scale, 0, Math.PI * 2);
   ctx.strokeStyle = '#aa9ec030';
   ctx.lineWidth = .9;
   ctx.setLineDash([2, 5]);
