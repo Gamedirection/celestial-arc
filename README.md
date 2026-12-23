@@ -2,9 +2,9 @@
 
 # Celestial Arc
 
-An offline-first observation planner for the Sun and Moon. Pick a starting point, set a departure time, and trace the day's celestial arc alongside a ground trip.
+Celestial Arc turns the old image of a moth drawn to a flame into a human-scale journey toward the Sun or Moon. Choose a place and time, then see how the body's changing position in the sky could guide a walk across the ground. The sky arc is the light you follow. The route is your imagined path toward it, mapped at a pace you choose.
 
-Celestial Arc is for skywatchers, photographers planning where the Sun or Moon will be, and anyone exploring how a celestial bearing changes along a walk. It shows a sky arc and an animated ground route together, with a timeline for comparing times and directions. It runs in a browser with no account or backend.
+It is an observation planner and a visual thought experiment for skywatchers, photographers, and anyone curious about the pull of a bright point in the sky. Compare the celestial arc with an animated ground trip, follow the Sun or Moon as it moves, and see how your path changes with time and speed. The app runs in your browser without an account or backend.
 
 Open the hosted app on [GitHub Pages](https://gamedirection.github.io/celestial-arc/).
 
